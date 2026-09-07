@@ -1,0 +1,206 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import katex from 'katex';
+import FigureEditor from './FigureEditor';
+import QwenSettings from './QwenSettings';
+import BatchImporter from './BatchImporter';
+import type { Upload, Model, Job, Analysis, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics } from '../lib/types';
+
+const endpoint = '/api/workbench';
+const imageUrl = (id: string) => `${endpoint}?image=${encodeURIComponent(id)}`;
+const effortNames: Record<string,string> = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高', ultra: 'Ultra',standard:'普通模式',thinking:'深度思考' };
+type Tab = 'analyze' | 'batch' | 'library' | 'stats' | 'labels';
+async function api(url = endpoint, options?: RequestInit) {
+  const response = await fetch(url, { cache: 'no-store', ...options }); const data = await response.json();
+  if (!response.ok) throw new Error(data.error || '请求失败'); return data;
+}
+const send = (body: object) => api(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+function MathText({ text = '' }: { text?: string }) {
+  const parts = text.split(/(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$)/g);
+  return <div className="math-text">{parts.map((part, i) => {
+    if (part.startsWith('\\(') || part.startsWith('\\[') || part.startsWith('$$')) return <span key={i} dangerouslySetInnerHTML={{ __html: katex.renderToString(part.slice(2, -2), { throwOnError: false, trust: false, strict: 'ignore', displayMode: !part.startsWith('\\(') }) }} />;
+    return <span key={i}>{part}</span>;
+  })}</div>;
+}
+function AnalysisView({ data, onAdoptLabel }: { data: Analysis; onAdoptLabel: (name:string, definition:string) => void }) {
+  const warning = data.commonMistakeWarning || data.errors.map(error => error.advice).filter(Boolean).join('；') || '先核对题目条件与关键公式，再检查每一步是否覆盖全部情况。';
+  return <>
+    <h2>{data.title}</h2><div className="tags">{data.knowledgePoints.map(k => <span key={k}>{k}</span>)}</div>
+    <section className="correction-summary" aria-label="订正速览">
+      <div className="summary-row"><strong>📝 原题</strong><MathText text={data.recognizedQuestion} /></div>
+      <div className="summary-row"><strong>✍️ 我的原作答</strong><MathText text={data.originalWorkSummary} /></div>
+      <div className="summary-row"><strong>🔍 错因分析</strong><div>{data.errors.length ? data.errors.map((error,index) => <div className="summary-error" key={index}><b>{index + 1}. {error.label}{error.certainty === 'needs_confirmation' ? ' · 待确认' : ''}</b><MathText text={error.explanation} /></div>) : <span className="muted">未找到足够证据确认错误，请结合原图核对。</span>}</div></div>
+      <div className="summary-row"><strong>✅ 正确解答</strong><MathText text={data.correctApproach} /></div>
+      <div className="summary-row warning-row"><strong>⚠️ 易错警示</strong><MathText text={warning} /></div>
+    </section>
+    <details className="analysis-details"><summary>查看识别文本、证据与逐项建议</summary>
+      <div className="reading-detail"><h4>订正痕迹</h4><MathText text={data.correctionSummary} /></div>
+      <div className="section-heading"><h3>逐项错因分析</h3><span>{data.errors.length} 条分析</span></div>
+      {data.errors.map((error, index) => <article className="error-card" key={index}>
+        <div className="error-title"><span className="number">{String(index + 1).padStart(2,'0')}</span><h4>{error.label}</h4><small className={error.certainty === 'needs_confirmation' ? 'pending' : ''}>{error.certainty === 'needs_confirmation' ? '待确认' : '有作答证据'}</small></div>
+        <div className="location"><MathText text={error.location} /></div><div className="evidence"><MathText text={error.evidence} /></div><MathText text={error.explanation} /><div className="advice"><b>下次怎么做</b><MathText text={error.advice} /></div>
+      </article>)}
+      {!!data.uncertainReadings.length && <div className="uncertainties"><h3>需要对照原图确认</h3>{data.uncertainReadings.map((t,i) => <MathText text={t} key={i} />)}</div>}
+      {!!data.newLabelSuggestions.length && <div className="uncertainties"><h3>模型提出的新标签 · 采用后仍需勾选确认</h3>{data.newLabelSuggestions.map((t,i) => <div className="suggestion" key={i}><div><b>{t.name}</b><MathText text={t.definition} /></div><button onClick={() => onAdoptLabel(t.name,t.definition)}>采用标签</button></div>)}</div>}
+    </details>
+  </>;
+}
+function Bars({ rows, total }: { rows: { id:string; name:string; count:number }[]; total:number }) {
+  const max = Math.max(1, ...rows.map(x => x.count));
+  if (!rows.length) return <p className="muted">确认错题后，这里会出现统计。</p>;
+  return <div className="bars">{rows.map(row => <div className="bar-row" key={row.id}><span>{row.name}</span><div><i style={{width:`${row.count / max * 100}%`}} /></div><b>{row.count}<small> / {total}</small></b></div>)}</div>;
+}
+
+export default function Page() {
+  const [tab, setTab] = useState<Tab>('analyze');
+  const [models, setModels] = useState<Model[]>([]), [model, setModel] = useState(''), [effort, setEffort] = useState('high');
+  const [connection, setConnection] = useState('正在连接 Codex');
+  const [provider,setProvider]=useState<'codex'|'qwen'>('codex'),[connectionReady,setConnectionReady]=useState(false);
+  const providerRef=useRef<'codex'|'qwen'>('codex'),connectionRequest=useRef(0);
+  const [images, setImages] = useState<Upload[]>([]), [selectedIds, setSelectedIds] = useState<string[]>([]), [jobs, setJobs] = useState<Job[]>([]);
+  const [categories, setCategories] = useState<KnowledgeCategory[]>([]), [labels, setLabels] = useState<ErrorLabel[]>([]), [records, setRecords] = useState<NotebookRecord[]>([]);
+  const [stats, setStats] = useState<Statistics>({ total:0, knowledge:[], errors:[] });
+  const [selectedJob, setSelectedJob] = useState<string | null>(null), [note, setNote] = useState('');
+  const [primaryCategory, setPrimaryCategory] = useState(''), [relatedCategories, setRelatedCategories] = useState<string[]>([]), [selectedLabels, setSelectedLabels] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const [zoom, setZoom] = useState<Upload | null>(null), [labelName, setLabelName] = useState(''), [labelDefinition, setLabelDefinition] = useState('');
+  const [mergeSource, setMergeSource] = useState(''), [mergeTarget, setMergeTarget] = useState('');
+  const [draftReady, setDraftReady] = useState(false);
+  const [paperIds, setPaperIds] = useState<string[]>([]);
+  const [paperLayouts, setPaperLayouts] = useState<Record<string,string>>({});
+  const [paperTexts, setPaperTexts] = useState<Record<string,string>>({});
+  const [figureBusy, setFigureBusy] = useState<Record<string,boolean>>({});
+  const paperRecords = records.filter(r => paperIds.includes(r.jobId));
+  const initializedReview = useRef<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null), uploadMode = useRef<'new'|'append'>('new'), dialogRef = useRef<HTMLDialogElement>(null);
+  const job = jobs.find(j => j.id === selectedJob), record = records.find(r => r.jobId === selectedJob), running = !!job && ['queued','running'].includes(job.status);
+  const selectedImages = selectedIds.map(id => images.find(i => i.id === id)).filter((i): i is Upload => !!i), selectedModel = models.find(m => m.model === model);
+  const categoryName = (id:string) => categories.find(x => x.id === id)?.name || id;
+
+  function applyOverview(data:any) { if (data.categories) setCategories(data.categories); if (data.labels) setLabels(data.labels); if (data.records) setRecords(data.records); if (data.stats) setStats(data.stats); }
+  async function refresh() { const data = await api(); setImages(data.images); setJobs(data.jobs); applyOverview(data); return data; }
+  async function connect(target=providerRef.current) {
+    const request=++connectionRequest.current;
+    setConnection(target==='qwen'?'正在读取千问配置':'正在连接 Codex');setConnectionReady(false);setModels([]);setModel('');
+    try { const data = await api(`${endpoint}?connection=1&provider=${target}`);if(request!==connectionRequest.current||target!==providerRef.current)return; setModels(data.models); const first = data.models.find((m:Model) => m.isDefault) || data.models[0]; if (first) { setModel(first.model); setEffort(first.supportedReasoningEfforts.some((e:{reasoningEffort:string}) => e.reasoningEffort === 'high') ? 'high' : first.defaultReasoningEffort); } setConnectionReady(data.authenticated);setConnection(target==='qwen'?(data.authenticated?'千问 API 已配置':'千问 API 未配置'):(data.authenticated ? 'Codex 已连接' : '请先在本机 Codex 中登录')); }
+    catch (e) {if(request!==connectionRequest.current||target!==providerRef.current)return; setConnection(target==='qwen'?'千问配置读取失败':'Codex 连接失败'); setError(e instanceof Error ? e.message : '连接失败'); }
+  }
+  function changeProvider(target:'codex'|'qwen'){providerRef.current=target;setProvider(target);setError('');try{localStorage.setItem('math-model-provider',target);}catch{}void connect(target);}
+  useEffect(() => { void refresh().then(data => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('math-error-draft-images') || '[]');
+      if (Array.isArray(saved)) setSelectedIds(saved.filter((id:unknown) => typeof id === 'string' && data.images.some((image:Upload) => image.id === id)).slice(0,5));
+      setNote(localStorage.getItem('math-error-draft-note') || '');
+    } catch {}
+    setDraftReady(true);
+  }).catch(e => setError(e.message)); let initial:'codex'|'qwen'='codex';try{if(localStorage.getItem('math-model-provider')==='qwen')initial='qwen';}catch{}providerRef.current=initial;setProvider(initial);void connect(initial); }, []);
+  useEffect(() => {
+    if (!draftReady || selectedJob !== null) return;
+    try {
+      localStorage.setItem('math-error-draft-images', JSON.stringify(selectedIds));
+      localStorage.setItem('math-error-draft-note', note);
+    } catch {}
+  }, [selectedIds, selectedJob, note, draftReady]);
+  useEffect(() => { if (!jobs.some(j => ['queued','running'].includes(j.status))) return; const timer = setInterval(() => void refresh().catch(e => setError(e.message)), 2000); return () => clearInterval(timer); }, [jobs.some(j => ['queued','running'].includes(j.status))]);
+  useEffect(() => { if (zoom) dialogRef.current?.showModal(); }, [zoom]);
+  useEffect(() => {
+    if (!job?.result) { initializedReview.current = null; return; }
+    if (!categories.length || initializedReview.current === job.id) return;
+    initializedReview.current = job.id;
+    const existing = records.find(r => r.jobId === job.id);
+    if (existing) { setPrimaryCategory(existing.primaryCategory); setRelatedCategories(existing.relatedCategories); setSelectedLabels(existing.labels.map(x => x.id)); return; }
+    const analysis = job.result.analysis, text = [analysis.knowledgeCategory,...analysis.knowledgePoints].join(' ');
+    const suggested = categories.find(c => c.name === analysis.knowledgeCategory) || [...categories].sort((a,b) => b.name.length - a.name.length).find(c => text.includes(c.name));
+    setPrimaryCategory(suggested?.id || ''); setRelatedCategories((analysis.relatedKnowledgeCategories || []).map(name => categories.find(c => c.name === name)?.id).filter((x):x is string => !!x && x !== suggested?.id));
+    const errorNames = new Set(analysis.errors.map(x => x.label)); setSelectedLabels(labels.filter(x => x.enabled && errorNames.has(x.name)).map(x => x.id));
+  }, [selectedJob, job?.result, categories, labels, records]);
+
+  function changeModel(value:string) { const next = models.find(m => m.model === value)!; setModel(value); if (!next.supportedReasoningEfforts.some(e => e.reasoningEffort === effort)) setEffort(next.defaultReasoningEffort); }
+  async function add(files:File[], mode:'new'|'append') {
+    if (!files.length) return; if ((mode === 'append' ? selectedIds.length : 0) + files.length > 5) { setError('一道大题最多选择5张图片，请先删除不需要的图片'); return; }
+    setBusy(true); setError(''); setMessage(''); try {
+      const form = new FormData(); files.forEach(f => form.append('images',f)); const data = await api(endpoint,{method:'POST',body:form}); const addedIds = data.images.map((i:Upload) => i.id);
+      setImages(prev => [...prev,...data.images]); setSelectedIds(prev => mode === 'append' ? [...prev,...addedIds] : addedIds); setSelectedJob(null);
+      if (mode === 'new') { setNote(''); setMessage(selectedIds.length ? '已新建一道错题，上一题的图片和分析仍保留在历史记录中。' : '图片已加入这道错题。'); }
+      else if (job?.result) setMessage('已复制当前题为新的分析草稿，并追加图片；原分析记录保持不变。');
+    } catch(e) { setError(e instanceof Error ? e.message : '上传失败'); } finally { setBusy(false); }
+  }
+  async function sample(value:string) { setBusy(true); setError(''); try { const data = await send({action:'sample',sample:value}); setImages(prev => [...prev,...data.images]); setSelectedIds([data.images[0].id]); setSelectedJob(null); setNote(value === '1' ? '仅分析上半页第9题三角比计算题，忽略下方第10题。' : '分析这道几何大题的所有小问，以整道题为单位。'); setMessage('已新建一道样例错题。'); } catch(e) { setError(e instanceof Error ? e.message : '载入失败'); } finally { setBusy(false); } }
+  async function remove(image:Upload) { setBusy(true); setError(''); try { const used = jobs.some(j => j.imageIds.includes(image.id)); if (!used) { await api(endpoint,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:image.id})}); setImages(prev => prev.filter(i => i.id !== image.id)); } setSelectedIds(prev => prev.filter(id => id !== image.id)); setSelectedJob(null); setMessage(used ? '已从当前选择中移除。历史分析仍保留这张原图。' : `已删除上传项 ${image.name}，电脑上的源文件未改动。`); } catch(e) { setError(e instanceof Error ? e.message : '删除失败'); } finally { setBusy(false); } }
+  async function start() { setBusy(true); setError(''); setMessage(''); try { const data = await send({action:'analyze',provider,imageIds:selectedIds,model,effort,note}); setJobs(prev => [data.job,...prev]); setSelectedJob(data.job.id); try { localStorage.removeItem('math-error-draft-images'); localStorage.removeItem('math-error-draft-note'); } catch {} } catch(e) { setError(e instanceof Error ? e.message : '分析提交失败'); } finally { setBusy(false); } }
+  function openJob(value:Job) { setSelectedJob(value.id); setSelectedIds(value.imageIds); setNote(value.note); setError(''); setMessage(''); }
+  function openRecord(value:NotebookRecord) { const found = jobs.find(j => j.id === value.jobId); if (found) { openJob(found); setTab('analyze'); window.scrollTo({top:100,behavior:'smooth'}); } }
+  async function confirm() { if (!job?.result) return; setBusy(true); setError(''); try { const data = await send({action:'confirm',jobId:job.id,primaryCategory,relatedCategories,labelIds:selectedLabels}); applyOverview(data); setMessage(record ? '已更新这道错题，统计同步完成。' : '已确认并收录到错题库，统计同步完成。'); } catch(e) { setError(e instanceof Error ? e.message : '保存失败'); } finally { setBusy(false); } }
+  async function unconfirm() { if (!job) return; setBusy(true); setError(''); try { const data = await send({action:'unconfirm',jobId:job.id}); applyOverview(data); setMessage('已移出错题库，这次分析和原图仍然保留。'); } catch(e) { setError(e instanceof Error ? e.message : '移出失败'); } finally { setBusy(false); } }
+  async function deleteRecord(value:NotebookRecord) {
+    const title=jobs.find(j => j.id === value.jobId)?.result?.analysis.title || '这道错题';
+    if (!window.confirm(`从错题库删除“${title}”？\n删除后不再参与统计。原图和分析记录保留，可在“全部分析记录”中重新确认收录。`)) return;
+    setBusy(true); setError(''); setMessage('');
+    try { applyOverview(await send({action:'unconfirm',jobId:value.jobId})); setMessage('已从错题库删除，统计已更新。原图和分析记录保留，可重新收录。'); }
+    catch(e) { setError(e instanceof Error ? e.message : '删除失败'); } finally { setBusy(false); }
+  }
+  async function addCustomLabel(name=labelName, definition=labelDefinition) { setBusy(true); setError(''); try { const data = await send({action:'add-label',name,definition}); applyOverview(data); setSelectedLabels(prev => [...new Set([...prev,data.label.id])]); setLabelName(''); setLabelDefinition(''); setMessage(`已添加标签“${data.label.name}”。`); } catch(e) { setError(e instanceof Error ? e.message : '添加失败'); } finally { setBusy(false); } }
+  async function editLabel(label:ErrorLabel) { const name = window.prompt('标签名称',label.name); if (name === null) return; const definition = window.prompt('标签说明',label.definition); if (definition === null) return; setBusy(true); try { const data = await send({action:'update-label',id:label.id,name,definition}); applyOverview(data); } catch(e) { setError(e instanceof Error ? e.message : '修改失败'); } finally { setBusy(false); } }
+  async function toggleLabel(label:ErrorLabel) { setBusy(true); try { const data = await send({action:'update-label',id:label.id,enabled:!label.enabled}); applyOverview(data); } catch(e) { setError(e instanceof Error ? e.message : '修改失败'); } finally { setBusy(false); } }
+  async function mergeLabels() { if (!mergeSource || !mergeTarget) return; setBusy(true); try { const data = await send({action:'merge-label',sourceId:mergeSource,targetId:mergeTarget}); applyOverview(data); setMergeSource(''); setMergeTarget(''); setMessage('标签已合并，历史错题已自动改用目标标签。'); } catch(e) { setError(e instanceof Error ? e.message : '合并失败'); } finally { setBusy(false); } }
+
+  return <main>
+    <header className="topbar"><div className="brand"><span className="brand-icon">∑</span><div><strong>数学错题</strong><span>把每一次错误，变成下一次的进步</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" onClick={()=>void connect()}>刷新连接</button></div></header>
+    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['library','错题库'],['stats','统计'],['labels','标签管理']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => setTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
+    {tab === 'batch'&&<BatchImporter provider={provider} model={model} effort={effort} ready={connectionReady} onConfigure={()=>{setTab('analyze');window.scrollTo({top:100,behavior:'smooth'});}} onRefresh={refresh}/>} 
+    {tab === 'analyze' && <>
+      <div className="intro"><div><p className="eyebrow">初中数学 / 整道大题</p><h1>看清错在哪里，再找到原因。</h1><p>模型先分析，你核对分类和标签后再收录。</p></div><span className="version">本地错题库</span></div>
+      <div className="workspace">
+        <section className="panel input-panel" aria-label="题目图片"><div className="panel-heading"><h2>题目图片</h2><span>{selectedImages.length} / 5 张</span></div><p className="muted">同一道大题可添加多张图，保留题干、图形和作答。</p>
+          <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="选择题目图片" className="file-input" disabled={busy || running} onChange={e => { void add(Array.from(e.target.files || []), uploadMode.current); e.target.value=''; }} />
+          <button className="upload-zone" disabled={busy || running} onClick={() => { uploadMode.current = 'new'; fileInput.current?.click(); }}><span className="upload-plus">＋</span><strong>{busy ? '正在处理…' : selectedImages.length ? '上传新的一道题' : '选择图片上传'}</strong><span>{selectedImages.length ? '选择后会开始新题，不会混入当前题' : 'JPG、PNG、WebP · 每张不超过20MB'}</span></button>
+          {!!selectedImages.length && <div className="group-actions"><span>这 {selectedImages.length} 张图属于同一道大题</span><button disabled={busy || running || selectedImages.length >= 5} onClick={() => { uploadMode.current = 'append'; fileInput.current?.click(); }}>＋ 为当前大题追加图片</button></div>}
+          <div className="sample-row"><span>用现有资料试一试</span><button disabled={busy || running} onClick={() => sample('1')}>计算题样例</button><button disabled={busy || running} onClick={() => sample('4')}>几何题样例</button></div>
+          <div className="image-list">{selectedImages.map(image => <article className="image-card" key={image.id}><button className="preview" onClick={() => setZoom(image)} aria-label={`放大 ${image.name}`}><img src={imageUrl(image.id)} alt={`题目原图 ${image.name}`} /></button><div className="image-caption"><span title={image.name}>{image.name}{image.sourceImageId?' · 批量切题':''}</span>{image.sourceImageId&&<button className="text-button" onClick={()=>{const source=images.find(item=>item.id===image.sourceImageId);if(source)setZoom(source);}}>查看整页原图</button>}<button className="delete-button" disabled={busy || running} onClick={() => remove(image)}>{jobs.some(j => j.imageIds.includes(image.id)) ? '移出本题' : '删除'}</button></div></article>)}</div>
+          <label className="field">补充说明 <span>可选</span><textarea value={note} onChange={e => setNote(e.target.value)} maxLength={4000} disabled={running} placeholder="例如：只分析第9题；红笔是老师订正。" rows={3} /></label>
+          <label className="field">分析通道<select value={provider} disabled={running||busy} onChange={e=>changeProvider(e.target.value as 'codex'|'qwen')}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API · 直连阿里云</option></select></label>
+          {provider==='qwen'&&<QwenSettings onSaved={()=>{if(providerRef.current==='qwen')void connect('qwen');}}/>}
+          <div className="model-fields"><label className="field">分析模型<select value={model} onChange={e => changeModel(e.target.value)} disabled={!models.length || running}>{!models.length && <option>正在读取模型…</option>}{models.map(m => <option key={m.model} value={m.model}>{m.displayName}</option>)}</select></label><label className="field">思考深度<select value={effort} onChange={e => setEffort(e.target.value)} disabled={!models.length || running}>{selectedModel?.supportedReasoningEfforts.map(e => <option value={e.reasoningEffort} key={e.reasoningEffort}>{effortNames[e.reasoningEffort] || e.reasoningEffort}</option>)}</select></label></div>
+          <button className="primary" onClick={start} disabled={!selectedImages.length || !model || busy || running || !connectionReady}>{running ? job?.message : job?.result ? '用当前设置重新分析' : '开始分析'}<span>→</span></button><p className="privacy">原图和错题库保存在本机。本次分析发送到{provider==='qwen'?'阿里云千问 API':'所选 Codex 模型'}；只发送当前图片与说明。</p>
+          {message && <p role="status" className="success">{message}</p>}{error && <p role="alert" className="alert">{error}</p>}
+        </section>
+        <section className="panel analysis-panel" aria-label="分析结果"><div className="panel-heading"><h2>分析结果</h2><span>与原图对照</span></div>
+          {job?.result ? <><div className="result-meta">{job.provider==='qwen'?'千问 API':'Codex'} · {job.result.model} · {effortNames[job.result.effort]||job.result.effort} · {new Date(job.result.analyzedAt).toLocaleString('zh-CN')}</div><AnalysisView data={job.result.analysis} onAdoptLabel={addCustomLabel} />
+            <section className="confirm-box"><div className="confirm-title"><div><h3>{record ? '已收录，可继续修正' : '人工确认后收录'}</h3><p>知识统计只计主分类；每个勾选的错因标签都独立计数。</p></div>{record && <span>已确认</span>}</div>
+              <label className="field">主知识分类<select value={primaryCategory} onChange={e => { setPrimaryCategory(e.target.value); setRelatedCategories(prev => prev.filter(x => x !== e.target.value)); }}><option value="">请选择</option>{categories.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
+              <fieldset><legend>关联知识分类 <small>可选，不进入知识统计</small></legend><div className="check-grid">{categories.filter(c => c.id !== primaryCategory).map(c => <label key={c.id}><input type="checkbox" checked={relatedCategories.includes(c.id)} onChange={() => setRelatedCategories(prev => prev.includes(c.id) ? prev.filter(x => x !== c.id) : [...prev,c.id])} />{c.name}</label>)}</div></fieldset>
+              <fieldset><legend>错因标签 <small>可多选，每项独立统计</small></legend><div className="check-grid">{labels.filter(l => l.enabled).map(l => <label key={l.id}><input type="checkbox" checked={selectedLabels.includes(l.id)} onChange={() => setSelectedLabels(prev => prev.includes(l.id) ? prev.filter(x => x !== l.id) : [...prev,l.id])} />{l.name}</label>)}</div></fieldset>
+              <div className="confirm-actions"><button className="primary confirm-button" disabled={!primaryCategory || busy} onClick={confirm}>{record ? '保存修正' : '确认并收录错题'}</button>{record && <button className="remove-record" disabled={busy} onClick={unconfirm}>移出错题库</button>}</div>
+            </section></> : running ? <div className="empty"><div className="spinner" /><h3>{job?.message}</h3><p>正在检查题干、原始作答和订正痕迹。</p></div> : job?.status === 'failed' ? <div className="empty"><h3>这次分析没有完成</h3><p>{job.message}</p><button onClick={start}>重试分析</button></div> : <div className="empty"><div className="empty-symbol">∠</div><h3>从一道真实错题开始</h3><p>分析完成后，核对主分类和错因标签再收录。</p><div className="steps"><span>01 上传原图</span><span>02 模型分析</span><span>03 人工确认</span></div></div>}
+        </section>
+      </div>
+      <section className="history"><div className="section-heading"><h2>全部分析记录</h2><span>{jobs.length} 次分析</span></div>{!jobs.length ? <p className="muted">完成第一道题的分析后，记录会出现在这里。</p> : <div className="history-grid">{jobs.map(j => <button className={selectedJob === j.id ? 'history-item selected' : 'history-item'} key={j.id} onClick={() => openJob(j)}><strong>{j.result?.analysis.title || '题目分析'}</strong><span>{j.provider === 'qwen' ? '千问 API' : 'Codex'} · {j.model} · {effortNames[j.effort] || j.effort}</span><small>{new Date(j.createdAt).toLocaleString('zh-CN')} · {records.some(r => r.jobId === j.id) ? '已收录' : j.status === 'completed' ? '待确认' : j.status === 'failed' ? '未完成' : '分析中'}</small></button>)}</div>}</section>
+    </>}
+    {tab === 'library' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">人工确认的数据</p><h1>错题库</h1><p>每张卡片代表一道完整大题，可随时返回原图和分析修正标签。</p></div><b>{records.length}</b></div>
+      {!!records.length && <div className="library-toolbar"><a href="/api/export" target="_blank" rel="noopener noreferrer">导出全部 PDF</a><span>打开排版页后选择“保存为 PDF”</span></div>}
+      {!!records.length && <form id="paper-export" className="paper-toolbar" action="/api/export" method="post" target="_blank" rel="noopener">
+        <div><strong>勾选题干 · 组卷重练</strong><p>按下方顺序组卷；填空题每页 3 题，简答 / 材料题每页 1 题。勾选后可核对、修改本次导出的题干。</p></div>
+        <div className="paper-controls"><label><input type="checkbox" checked={paperRecords.length === records.length} onChange={e => setPaperIds(e.target.checked ? records.map(r => r.jobId) : [])} />全选</label><span>已选 {paperRecords.length} 题</span><button type="submit" disabled={!paperRecords.length || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button></div>
+        <p>导出题干、已保存配图和作答空白。几何图优先从原图裁取，无法分离时可重绘并核对后采用。</p>
+        {paperRecords.map(r => <input key={r.jobId} type="hidden" name="job" value={r.jobId} />)}
+      </form>}
+      {message && <p className="success" role="status">{message}</p>}{error && <p className="alert" role="alert">{error}</p>}
+      {!records.length ? <div className="panel empty short"><h3>还没有确认的错题</h3><p>在“录入分析”中核对并确认后，题目会出现在这里。</p></div> : <div className="library-grid">{records.map(r => { const j=jobs.find(x => x.id === r.jobId); const first=j?.imageIds[0]; const chosen=paperIds.includes(r.jobId); return <article className={`library-entry${chosen ? ' paper-selected' : ''}`} key={r.jobId}>
+        <div className="paper-choice"><label><input type="checkbox" checked={chosen} aria-label={`选择题干：${j?.result?.analysis.title || '错题'}`} onChange={e => setPaperIds(ids => e.target.checked ? [...ids,r.jobId] : ids.filter(id => id !== r.jobId))} />导出题干</label><select aria-label={`题目版式：${j?.result?.analysis.title || '错题'}`} form="paper-export" name={`layout-${r.jobId}`} disabled={!chosen} value={paperLayouts[r.jobId] || 'long'} onChange={e => setPaperLayouts(values => ({...values,[r.jobId]:e.target.value}))}><option value="blank">填空题 · 每页 3 题</option><option value="long">简答 / 材料题 · 每页 1 题</option></select></div>
+        <button className="library-card" onClick={() => openRecord(r)}>{first && <img src={imageUrl(first)} alt="错题原图缩略图" />}<div><span className="category-pill">{categoryName(r.primaryCategory)}</span><h2>{j?.result?.analysis.title || '错题'}</h2><p>{r.labels.length ? r.labels.map(x => x.name).join(' · ') : '未标记错因'}</p><small>{new Date(r.updatedAt).toLocaleDateString('zh-CN')} · 查看原图与分析 →</small></div></button>
+        {chosen && <label className="paper-editor">核对题干（仅用于本次导出）<textarea form="paper-export" name={`question-${r.jobId}`} required maxLength={20000} rows={5} value={paperTexts[r.jobId] ?? j?.result?.analysis.recognizedQuestion ?? ''} onChange={e => setPaperTexts(values => ({...values,[r.jobId]:e.target.value}))} /><small>保留填空横线及全部小问；公式可沿用原有格式。</small></label>}
+        {chosen && j && <FigureEditor job={j} onBusyChange={value=>setFigureBusy(v=>({...v,[j.id]:value}))}/>}
+        <div className="library-actions"><a href={`/api/export?job=${encodeURIComponent(r.jobId)}`} target="_blank" rel="noopener noreferrer">导出 PDF</a><button disabled={busy} className="delete-button" onClick={() => deleteRecord(r)}>删除</button></div></article>; })}</div>}
+    </section>}
+    {tab === 'stats' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">只统计已确认错题</p><h1>错题统计</h1><p>主知识分类每题计一次；多项错因分别计数。</p></div><b>{stats.total}</b></div><div className="stats-grid"><article className="panel stat-card"><div className="panel-heading"><h2>知识分类</h2><span>按主分类</span></div><Bars rows={stats.knowledge} total={stats.total} /></article><article className="panel stat-card"><div className="panel-heading"><h2>错误原因</h2><span>多标签独立计数</span></div><Bars rows={stats.errors} total={stats.total} /></article></div></section>}
+    {tab === 'labels' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">维护统一口径</p><h1>错因标签</h1><p>停用后不再出现在新题的选择区，已有统计仍保留。</p></div><b>{labels.filter(x => x.enabled).length}</b></div>
+      {message && <p className="success">{message}</p>}{error && <p className="alert">{error}</p>}
+      <div className="label-layout"><article className="panel"><h2>现有标签</h2><div className="label-list">{labels.map(label => <div className={label.enabled ? 'label-row' : 'label-row disabled'} key={label.id}><div><strong>{label.name}</strong>{label.builtIn && <small>内置</small>}<p>{label.definition || '暂无说明'}</p></div><button onClick={() => editLabel(label)}>编辑</button><button onClick={() => toggleLabel(label)}>{label.enabled ? '停用' : '启用'}</button></div>)}</div></article>
+        <aside><article className="panel"><h2>添加自定义标签</h2><label className="field">名称<input value={labelName} maxLength={40} onChange={e => setLabelName(e.target.value)} /></label><label className="field">判断标准<textarea value={labelDefinition} maxLength={300} rows={3} onChange={e => setLabelDefinition(e.target.value)} /></label><button className="primary" disabled={!labelName.trim() || busy} onClick={() => addCustomLabel()}>添加标签</button></article>
+          <article className="panel merge-box"><h2>合并重复标签</h2><p className="muted">来源标签会移除，历史错题自动改用目标标签。</p><select value={mergeSource} onChange={e => setMergeSource(e.target.value)}><option value="">来源标签</option>{labels.map(l => <option value={l.id} key={l.id}>{l.name}</option>)}</select><select value={mergeTarget} onChange={e => setMergeTarget(e.target.value)}><option value="">目标标签</option>{labels.filter(l => l.id !== mergeSource).map(l => <option value={l.id} key={l.id}>{l.name}</option>)}</select><button disabled={!mergeSource || !mergeTarget || busy} onClick={mergeLabels}>合并</button></article></aside>
+      </div></section>}
+    <footer>数据保存在本机 SQLite 数据库中；旧验证记录已保留并一次性导入。</footer>
+    {zoom && <dialog ref={dialogRef} onClose={() => setZoom(null)} className="image-dialog"><div><strong>{zoom.name} · 原图</strong><button onClick={() => dialogRef.current?.close()} autoFocus>关闭</button></div><img src={imageUrl(zoom.id)} alt={`放大的原图 ${zoom.name}`} /></dialog>}
+  </main>;
+}

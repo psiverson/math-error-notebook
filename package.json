@@ -1,0 +1,28 @@
+{
+  "name": "math-error-notebook",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3210",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 3210",
+    "verify:connection": "node verification/probe.mjs",
+    "test": "node --test verification/local-store.test.mjs verification/paper-layout.test.mjs verification/figures.test.mjs verification/qwen.test.mjs verification/batch-import.test.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.4.1",
+    "katex": "0.18.6",
+    "next": "16.3.4",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "sharp": "0.35.4"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/katex": "^0.16.8",
+    "@types/node": "^20.19.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,91 @@
+import { readFileSync } from 'node:fs';
+import { workbench, connection, runQueue } from '../../../lib/workbench';
+import type { Upload, Job } from '../../../lib/types';
+import { checkLocalRequest as checkRequest } from '../../../verification/local-store.mjs';
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function failure(error: unknown) { return Response.json({ error: error instanceof Error ? error.message : '操作失败' }, { status: 400 }); }
+export async function GET(request: Request) {
+  try {
+    checkRequest(request);
+    const query = new URL(request.url).searchParams;
+    if (query.has('image')) {
+      const image = workbench.store.getImage(query.get('image')!) as Upload;
+      return new Response(new Uint8Array(readFileSync(workbench.store.imagePath(image.id))), { headers: { 'Content-Type': image.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
+    }
+    if (query.has('connection')) return Response.json(await connection(query.get('provider')||'codex'));
+    return Response.json({ images: workbench.store.state.images, jobs: workbench.store.state.jobs, ...workbench.store.overview() });
+  } catch (error) { return failure(error); }
+}
+export async function POST(request: Request) {
+  try {
+    checkRequest(request);
+    if (Number(request.headers.get('content-length') || 0) > 105 * 1024 * 1024) throw new Error('上传内容过大');
+    if (request.headers.get('content-type')?.startsWith('multipart/form-data')) {
+      const form = await request.formData();
+      const files = form.getAll('images');
+      if (!files.length || files.length > 5 || files.some(f => typeof f === 'string' || f.size > 20 * 1024 * 1024)) throw new Error('每次上传1至5张图片，每张小于20MB');
+      const added: Upload[] = [];
+      try {
+        for (const entry of files) {
+          const file = entry as File;
+          added.push(workbench.store.addImage(file.name, Buffer.from(await file.arrayBuffer())));
+        }
+      } catch (error) {
+        added.forEach(i => workbench.store.deleteImage(i.id));
+        throw error;
+      }
+      return Response.json({ images: added });
+    }
+    const body = await request.json();
+    if (body.action === 'sample') {
+      if (!['1','4'].includes(body.sample)) throw new Error('样例不存在');
+      return Response.json({ images: [workbench.store.addImage(`${body.sample}.jpg`, readFileSync(`${body.sample}.jpg`))] });
+    }
+    if (body.action === 'analyze') {
+      if (typeof body.model !== 'string' || typeof body.effort !== 'string' || typeof body.note !== 'string' || body.note.length > 4000) throw new Error('分析参数无效');
+      const provider=body.provider||'codex';
+      const { models, authenticated } = await connection(provider);
+      if (!authenticated) throw new Error(provider==='qwen'?'请先配置千问 API Key':'请先在本机 Codex 中登录');
+      const model = models.find(m => m.model === body.model);
+      if (!model?.supportedReasoningEfforts.some(e => e.reasoningEffort === body.effort)) throw new Error('模型与思考深度不匹配');
+      if (workbench.store.state.jobs.filter((j: Job) => ['queued','running'].includes(j.status)).length >= 5) throw new Error('已有5个任务等待完成，请稍后提交');
+      const job = workbench.store.addJob(body);
+      void runQueue();
+      return Response.json({ job });
+    }
+    if (body.action === 'confirm') {
+      if (typeof body.jobId !== 'string' || typeof body.primaryCategory !== 'string' || !Array.isArray(body.relatedCategories) || !Array.isArray(body.labelIds)) throw new Error('确认参数无效');
+      return Response.json({ record: workbench.store.confirmJob(body.jobId, body.primaryCategory, body.relatedCategories, body.labelIds), ...workbench.store.overview() });
+    }
+    if (body.action === 'unconfirm') {
+      if (typeof body.jobId !== 'string') throw new Error('分析记录编号无效');
+      workbench.store.unconfirmJob(body.jobId);
+      return Response.json(workbench.store.overview());
+    }
+    if (body.action === 'add-label') {
+      if (typeof body.name !== 'string' || typeof body.definition !== 'string') throw new Error('标签参数无效');
+      return Response.json({ label: workbench.store.addLabel(body.name, body.definition), ...workbench.store.overview() });
+    }
+    if (body.action === 'update-label') {
+      if (typeof body.id !== 'string') throw new Error('标签编号无效');
+      return Response.json({ label: workbench.store.updateLabel(body.id, { name: body.name, definition: body.definition, enabled: body.enabled }), ...workbench.store.overview() });
+    }
+    if (body.action === 'merge-label') {
+      if (typeof body.sourceId !== 'string' || typeof body.targetId !== 'string') throw new Error('标签编号无效');
+      workbench.store.mergeLabel(body.sourceId, body.targetId);
+      return Response.json(workbench.store.overview());
+    }
+    throw new Error('未知操作');
+  } catch (error) { return failure(error); }
+}
+export async function DELETE(request: Request) {
+  try {
+    checkRequest(request);
+    const { id } = await request.json();
+    if (typeof id !== 'string') throw new Error('图片编号无效');
+    workbench.store.deleteImage(id);
+    return Response.json({ deleted: true });
+  } catch (error) { return failure(error); }
+}
