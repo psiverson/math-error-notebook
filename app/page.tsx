@@ -4,6 +4,7 @@ import katex from 'katex';
 import FigureEditor from './FigureEditor';
 import QwenSettings from './QwenSettings';
 import BatchImporter from './BatchImporter';
+import { knowledgeTags, matchesKnowledge } from '../lib/knowledge-tags.mjs';
 import type { Upload, Model, Job, Analysis, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics } from '../lib/types';
 
 const endpoint = '/api/workbench';
@@ -23,10 +24,10 @@ function MathText({ text = '' }: { text?: string }) {
     return <span key={i}>{part}</span>;
   })}</div>;
 }
-function AnalysisView({ data, onAdoptLabel }: { data: Analysis; onAdoptLabel: (name:string, definition:string) => void }) {
+function AnalysisView({ data, tags, onAdoptLabel }: { data: Analysis; tags: string[]; onAdoptLabel: (name:string, definition:string) => void }) {
   const warning = data.commonMistakeWarning || data.errors.map(error => error.advice).filter(Boolean).join('；') || '先核对题目条件与关键公式，再检查每一步是否覆盖全部情况。';
   return <>
-    <h2>{data.title}</h2><div className="tags">{data.knowledgePoints.map(k => <span key={k}>{k}</span>)}</div>
+    <h2>{data.title}</h2><div className="tags">{tags.map(k => <span key={k}>{k}</span>)}</div>
     <section className="correction-summary" aria-label="订正速览">
       <div className="summary-row"><strong>📝 原题</strong><MathText text={data.recognizedQuestion} /></div>
       <div className="summary-row"><strong>✍️ 我的原作答</strong><MathText text={data.originalWorkSummary} /></div>
@@ -67,11 +68,14 @@ export default function Page() {
   const [zoom, setZoom] = useState<Upload | null>(null), [labelName, setLabelName] = useState(''), [labelDefinition, setLabelDefinition] = useState('');
   const [mergeSource, setMergeSource] = useState(''), [mergeTarget, setMergeTarget] = useState('');
   const [draftReady, setDraftReady] = useState(false);
+  const [knowledgeFilters, setKnowledgeFilters] = useState<string[]>([]);
   const [paperIds, setPaperIds] = useState<string[]>([]);
   const [paperLayouts, setPaperLayouts] = useState<Record<string,string>>({});
   const [paperTexts, setPaperTexts] = useState<Record<string,string>>({});
   const [figureBusy, setFigureBusy] = useState<Record<string,boolean>>({});
-  const paperRecords = records.filter(r => paperIds.includes(r.jobId));
+  const filteredRecords = records.filter(r => matchesKnowledge(r, knowledgeFilters));
+  const paperRecords = filteredRecords.filter(r => paperIds.includes(r.jobId));
+  function changeKnowledgeFilters(next:string[]) { setKnowledgeFilters(next); setPaperIds([]); }
   const initializedReview = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null), uploadMode = useRef<'new'|'append'>('new'), dialogRef = useRef<HTMLDialogElement>(null);
   const job = jobs.find(j => j.id === selectedJob), record = records.find(r => r.jobId === selectedJob), running = !!job && ['queued','running'].includes(job.status);
@@ -166,7 +170,7 @@ export default function Page() {
           {message && <p role="status" className="success">{message}</p>}{error && <p role="alert" className="alert">{error}</p>}
         </section>
         <section className="panel analysis-panel" aria-label="分析结果"><div className="panel-heading"><h2>分析结果</h2><span>与原图对照</span></div>
-          {job?.result ? <><div className="result-meta">{job.provider==='qwen'?'千问 API':'Codex'} · {job.result.model} · {effortNames[job.result.effort]||job.result.effort} · {new Date(job.result.analyzedAt).toLocaleString('zh-CN')}</div><AnalysisView data={job.result.analysis} onAdoptLabel={addCustomLabel} />
+          {job?.result ? <><div className="result-meta">{job.provider==='qwen'?'千问 API':'Codex'} · {job.result.model} · {effortNames[job.result.effort]||job.result.effort} · {new Date(job.result.analyzedAt).toLocaleString('zh-CN')}</div><AnalysisView data={job.result.analysis} tags={knowledgeTags(categories.find(c=>c.id===primaryCategory)?.name || job.result.analysis.knowledgeCategory, relatedCategories.map(id=>categories.find(c=>c.id===id)?.name))} onAdoptLabel={addCustomLabel} />
             <section className="confirm-box"><div className="confirm-title"><div><h3>{record ? '已收录，可继续修正' : '人工确认后收录'}</h3><p>知识统计只计主分类；每个勾选的错因标签都独立计数。</p></div>{record && <span>已确认</span>}</div>
               <label className="field">主知识分类<select value={primaryCategory} onChange={e => { setPrimaryCategory(e.target.value); setRelatedCategories(prev => prev.filter(x => x !== e.target.value)); }}><option value="">请选择</option>{categories.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
               <fieldset><legend>关联知识分类 <small>可选，不进入知识统计</small></legend><div className="check-grid">{categories.filter(c => c.id !== primaryCategory).map(c => <label key={c.id}><input type="checkbox" checked={relatedCategories.includes(c.id)} onChange={() => setRelatedCategories(prev => prev.includes(c.id) ? prev.filter(x => x !== c.id) : [...prev,c.id])} />{c.name}</label>)}</div></fieldset>
@@ -181,12 +185,12 @@ export default function Page() {
       {!!records.length && <div className="library-toolbar"><a href="/api/export" target="_blank" rel="noopener noreferrer">导出全部 PDF</a><span>打开排版页后选择“保存为 PDF”</span></div>}
       {!!records.length && <form id="paper-export" className="paper-toolbar" action="/api/export" method="post" target="_blank" rel="noopener">
         <div><strong>勾选题干 · 组卷重练</strong><p>按下方顺序组卷；填空题每页 3 题，简答 / 材料题每页 1 题。勾选后可核对、修改本次导出的题干。</p></div>
-        <div className="paper-controls"><label><input type="checkbox" checked={paperRecords.length === records.length} onChange={e => setPaperIds(e.target.checked ? records.map(r => r.jobId) : [])} />全选</label><span>已选 {paperRecords.length} 题</span><button type="submit" disabled={!paperRecords.length || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button></div>
+        <fieldset><legend>按知识分类挑选题目</legend><p>匹配主分类或关联分类，多选时满足任意一个即可。切换分类会清空已选题目，请重新勾选。</p><div className="check-grid">{[{id:'triangle-group',name:'三角形（全等、相似、三角比）'},...categories].map(c=><label key={c.id}><input type="checkbox" checked={knowledgeFilters.includes(c.id)} onChange={e=>changeKnowledgeFilters(e.target.checked?[...knowledgeFilters,c.id]:knowledgeFilters.filter(id=>id!==c.id))}/>{c.name}（{records.filter(r=>matchesKnowledge(r,[c.id])).length}）</label>)}</div><button type="button" onClick={()=>changeKnowledgeFilters([])}>显示全部分类</button><p>当前匹配 {filteredRecords.length} 题 / 共 {records.length} 题</p></fieldset><div className="paper-controls"><label><input type="checkbox" checked={filteredRecords.length > 0 && paperRecords.length === filteredRecords.length} disabled={!filteredRecords.length} onChange={e => setPaperIds(e.target.checked ? filteredRecords.map(r => r.jobId) : [])} />全选筛选结果</label><span>已选 {paperRecords.length} 题</span><button type="submit" disabled={!paperRecords.length || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button></div>
         <p>导出题干、已保存配图和作答空白。几何图优先从原图裁取，无法分离时可重绘并核对后采用。</p>
         {paperRecords.map(r => <input key={r.jobId} type="hidden" name="job" value={r.jobId} />)}
       </form>}
       {message && <p className="success" role="status">{message}</p>}{error && <p className="alert" role="alert">{error}</p>}
-      {!records.length ? <div className="panel empty short"><h3>还没有确认的错题</h3><p>在“录入分析”中核对并确认后，题目会出现在这里。</p></div> : <div className="library-grid">{records.map(r => { const j=jobs.find(x => x.id === r.jobId); const first=j?.imageIds[0]; const chosen=paperIds.includes(r.jobId); return <article className={`library-entry${chosen ? ' paper-selected' : ''}`} key={r.jobId}>
+      {!records.length ? <div className="panel empty short"><h3>还没有确认的错题</h3><p>在“录入分析”中核对并确认后，题目会出现在这里。</p></div> : <div className="library-grid">{!filteredRecords.length && <p>没有匹配的错题，请更换知识分类。</p>}{filteredRecords.map(r => { const j=jobs.find(x => x.id === r.jobId); const first=j?.imageIds[0]; const chosen=paperIds.includes(r.jobId); return <article className={`library-entry${chosen ? ' paper-selected' : ''}`} key={r.jobId}>
         <div className="paper-choice"><label><input type="checkbox" checked={chosen} aria-label={`选择题干：${j?.result?.analysis.title || '错题'}`} onChange={e => setPaperIds(ids => e.target.checked ? [...ids,r.jobId] : ids.filter(id => id !== r.jobId))} />导出题干</label><select aria-label={`题目版式：${j?.result?.analysis.title || '错题'}`} form="paper-export" name={`layout-${r.jobId}`} disabled={!chosen} value={paperLayouts[r.jobId] || 'long'} onChange={e => setPaperLayouts(values => ({...values,[r.jobId]:e.target.value}))}><option value="blank">填空题 · 每页 3 题</option><option value="long">简答 / 材料题 · 每页 1 题</option></select></div>
         <button className="library-card" onClick={() => openRecord(r)}>{first && <img src={imageUrl(first)} alt="错题原图缩略图" />}<div><span className="category-pill">{categoryName(r.primaryCategory)}</span><h2>{j?.result?.analysis.title || '错题'}</h2><p>{r.labels.length ? r.labels.map(x => x.name).join(' · ') : '未标记错因'}</p><small>{new Date(r.updatedAt).toLocaleDateString('zh-CN')} · 查看原图与分析 →</small></div></button>
         {chosen && <label className="paper-editor">核对题干（仅用于本次导出）<textarea form="paper-export" name={`question-${r.jobId}`} required maxLength={20000} rows={5} value={paperTexts[r.jobId] ?? j?.result?.analysis.recognizedQuestion ?? ''} onChange={e => setPaperTexts(values => ({...values,[r.jobId]:e.target.value}))} /><small>保留填空横线及全部小问；公式可沿用原有格式。</small></label>}

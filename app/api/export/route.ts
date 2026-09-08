@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { workbench } from '../../../lib/workbench';
+import { knowledgeTags } from '../../../lib/knowledge-tags.mjs';
 import { exportHtml } from '../../../lib/export-html';
 import { paperHtml, type PaperQuestion } from '../../../lib/paper-html';
 import { figureData, figureStore } from '../../../lib/figures.mjs';
@@ -24,7 +25,10 @@ export async function POST(request:Request) {
       if (typeof text !== 'string' || !text.trim() || text.length > 20000) throw new Error('题干不能为空，且不得超过 20000 字');
       if (layout !== 'blank' && layout !== 'long') throw new Error('请选择有效的题目版式');
       const figures = await Promise.all(figureStore(workbench.store).get(id).map((f:Parameters<typeof figureData>[1])=>figureData(workbench.store,f)));
-      return {text:text.trim(),layout,figures};
+      const record = records.find(r=>r.jobId===id)!;
+      const name = (id:string)=>knowledgeCategories.find(c=>c.id===id)?.name || '';
+      const knowledge = form.get('knowledge')==='1' ? knowledgeTags(name(record.primaryCategory),record.relatedCategories.map(name)) : [];
+      return {text:text.trim(),layout,figures,knowledge};
     }));
     return new Response(paperHtml(questions,fontCss()),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   } catch(error) { return new Response(error instanceof Error ? error.message : '组卷失败',{status:400}); }
@@ -40,7 +44,7 @@ export async function GET(request:Request) {
     const html = exportHtml(records,workbench.store.state.jobs as Job[],knowledgeCategories,id => {
       const img = workbench.store.getImage(id) as Upload;
       return {name:img.name,url:`data:${img.mime};base64,${readFileSync(workbench.store.imagePath(id)).toString('base64')}`};
-    },css);
+    },css,new URL(request.url).searchParams.get('knowledge')==='1');
     return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   } catch(error) { return new Response(error instanceof Error ? error.message : '导出失败',{status:400}); }
 }
