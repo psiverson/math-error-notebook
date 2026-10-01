@@ -16,6 +16,7 @@ export type KnowledgeCategory = { id: string; name: string };
 export type ErrorLabel = { id: string; name: string; definition: string; enabled: boolean; builtIn: boolean };
 export type NotebookRecord = { jobId: string; primaryCategory: string; relatedCategories: string[]; labels: Pick<ErrorLabel,'id'|'name'>[]; confirmedAt: string; updatedAt: string };
 export type Statistics = { total: number; knowledge: { id: string; name: string; count: number }[]; errors: { id: string; name: string; count: number }[] };
+export type QueueState = { concurrency:number; running:number; queued:number; completed:number; failed:number };
 export type BatchPart = Crop & { imageId:string };
 export type BatchCandidate = { id:string; title:string; parts:BatchPart[]; confidence:'high'|'medium'|'low'; note:string };
 export type ImportBatch = { id:string; sourceImageIds:string[]; candidates:BatchCandidate[]; provider:'codex'|'qwen'; model:string; effort:string; note:string; status:'queued'|'running'|'review'|'failed'|'confirmed'; message:string; createdAt:string; updatedAt:string; version:number; jobIds:string[] };

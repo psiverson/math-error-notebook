@@ -1,4 +1,4 @@
-import { workbench, connection, runQueue } from '../../../lib/workbench';
+import { workbench, connection, runQueue, analysisQueueStatus } from '../../../lib/workbench';
 import { runBatchQueue } from '../../../lib/batch-workbench';
 import { createBatch, listBatches, getBatch, saveCandidates, retryBatch, removeBatch, confirmBatch } from '../../../lib/batch-import.mjs';
 import { checkLocalRequest } from '../../../verification/local-store.mjs';
@@ -6,8 +6,11 @@ import type { Upload } from '../../../lib/types';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const failure=(error:unknown)=>Response.json({error:error instanceof Error?error.message:'批量导入失败'},{status:400});
+function progressSnapshot() {
+  return { queue: analysisQueueStatus(), jobsSummary: workbench.store.effectiveJobs().map(job => ({ id: job.id, status: job.status, message: job.message, title: job.result?.analysis.title || '题目分析', model: job.model, effort: job.effort })) };
+}
 export async function GET(request:Request) {
-  try{checkLocalRequest(request);const id=new URL(request.url).searchParams.get('id');return Response.json(id?{batch:getBatch(workbench.store,id)}:{batches:listBatches(workbench.store)},{headers:{'Cache-Control':'no-store'}});}
+  try{checkLocalRequest(request);const id=new URL(request.url).searchParams.get('id');return Response.json({...(id?{batch:getBatch(workbench.store,id)}:{batches:listBatches(workbench.store)}),...progressSnapshot()},{headers:{'Cache-Control':'no-store'}});}
   catch(error){return failure(error);}
 }
 export async function POST(request:Request) {

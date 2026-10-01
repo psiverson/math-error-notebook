@@ -4,11 +4,12 @@ import katex from 'katex';
 import FigureEditor from './FigureEditor';
 import QwenSettings from './QwenSettings';
 import BatchImporter from './BatchImporter';
+import QueueStatus from './QueueStatus';
 import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 import { knowledgeTags, matchesKnowledge } from '../lib/knowledge-tags.mjs';
 import { effortNames, modelDisplayName, selectModelSettings } from '../lib/model-selection.mjs';
-import type { Upload, Model, Job, Analysis, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics } from '../lib/types';
+import type { Upload, Model, Job, Analysis, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics, QueueState } from '../lib/types';
 
 const endpoint = '/api/workbench';
 const imageUrl = (id: string) => `${endpoint}?image=${encodeURIComponent(id)}`;
@@ -64,10 +65,12 @@ export default function Page() {
   const [images, setImages] = useState<Upload[]>([]), [selectedIds, setSelectedIds] = useState<string[]>([]), [jobs, setJobs] = useState<Job[]>([]);
   const [categories, setCategories] = useState<KnowledgeCategory[]>([]), [labels, setLabels] = useState<ErrorLabel[]>([]), [records, setRecords] = useState<NotebookRecord[]>([]);
   const [stats, setStats] = useState<Statistics>({ total:0, knowledge:[], errors:[] });
+  const [queue, setQueue] = useState<QueueState>({concurrency:2,running:0,queued:0,completed:0,failed:0});
   const [selectedJob, setSelectedJob] = useState<string | null>(null), [note, setNote] = useState('');
   const [primaryCategory, setPrimaryCategory] = useState(''), [relatedCategories, setRelatedCategories] = useState<string[]>([]), [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const [reviewDirty, setReviewDirty] = useState(false);
+  const [batchDirty, setBatchDirty] = useState(false);
   const [zoom, setZoom] = useState<Upload | null>(null), [labelName, setLabelName] = useState(''), [labelDefinition, setLabelDefinition] = useState('');
   const [mergeSource, setMergeSource] = useState(''), [mergeTarget, setMergeTarget] = useState('');
   const [draftReady, setDraftReady] = useState(false);
@@ -97,14 +100,18 @@ export default function Page() {
     if (reviewDirty && !window.confirm('有尚未保存的题干或分析校对，继续会放弃这些修改。')) return false;
     setReviewDirty(false); return true;
   }
-  function changeTab(value:Tab) { if (tab === value || leaveReview()) setTab(value); }
+  function changeTab(value:Tab) {
+    if (tab === value) return;
+    if (batchDirty && !window.confirm('切题草稿尚未保存。离开会放弃这些修改；如需保留，请取消后点击“保存切题草稿”。')) return;
+    if (leaveReview()) { setBatchDirty(false); setTab(value); }
+  }
   useEffect(() => {
     if (!reviewDirty) return;
     const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();};
     window.addEventListener('beforeunload',warn); return ()=>window.removeEventListener('beforeunload',warn);
   }, [reviewDirty]);
 
-  function applyOverview(data:any) { if (data.categories) setCategories(data.categories); if (data.labels) setLabels(data.labels); if (data.records) setRecords(data.records); if (data.stats) setStats(data.stats); }
+  function applyOverview(data:any) { if (data.categories) setCategories(data.categories); if (data.labels) setLabels(data.labels); if (data.records) setRecords(data.records); if (data.stats) setStats(data.stats); if(data.queue) setQueue(data.queue); }
   async function refresh() { const data = await api(); setImages(data.images); setJobs(data.jobs); applyOverview(data); return data; }
   function rememberChoice(target:'codex'|'qwen', choice:{model:string;effort:string}) {
     try { localStorage.setItem(`math-model-choice-${target}`, JSON.stringify(choice)); } catch {}
@@ -141,7 +148,7 @@ export default function Page() {
       localStorage.setItem('math-error-draft-note', note);
     } catch {}
   }, [selectedIds, selectedJob, note, draftReady]);
-  useEffect(() => { if (!jobs.some(j => ['queued','running'].includes(j.status))) return; const timer = setInterval(() => void refresh().catch(e => setError(e.message)), 2000); return () => clearInterval(timer); }, [jobs.some(j => ['queued','running'].includes(j.status))]);
+  useEffect(() => { const timer = setInterval(() => void refresh().catch(e => setError(e.message)), jobs.some(j => ['queued','running'].includes(j.status)) ? 2000 : 5000); return () => clearInterval(timer); }, [jobs.some(j => ['queued','running'].includes(j.status))]);
   useEffect(() => { if (zoom) dialogRef.current?.showModal(); }, [zoom]);
   useEffect(() => {
     if (!job?.result) { initializedReview.current = null; return; }
@@ -176,7 +183,7 @@ export default function Page() {
   }
   async function sample(value:string) { if (!leaveReview()) return; setBusy(true); setError(''); try { const data = await send({action:'sample',sample:value}); setImages(prev => [...prev,...data.images]); setSelectedIds([data.images[0].id]); setSelectedJob(null); setNote(value === '1' ? '仅分析上半页第9题三角比计算题，忽略下方第10题。' : '分析这道几何大题的所有小问，以整道题为单位。'); setMessage('已新建一道样例错题。'); } catch(e) { setError(e instanceof Error ? e.message : '载入失败'); } finally { setBusy(false); } }
   async function remove(image:Upload) { if (!leaveReview()) return; setBusy(true); setError(''); try { const used = jobs.some(j => j.imageIds.includes(image.id)); if (!used) { await api(endpoint,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:image.id})}); setImages(prev => prev.filter(i => i.id !== image.id)); } setSelectedIds(prev => prev.filter(id => id !== image.id)); setSelectedJob(null); setMessage(used ? '已从当前选择中移除。历史分析仍保留这张原图。' : `已删除上传项 ${image.name}，电脑上的源文件未改动。`); } catch(e) { setError(e instanceof Error ? e.message : '删除失败'); } finally { setBusy(false); } }
-  async function start() { if (!leaveReview()) return; setBusy(true); setError(''); setMessage(''); try { const data = await send({action:'analyze',provider,imageIds:selectedIds,model,effort,note}); setJobs(prev => [data.job,...prev]); setSelectedJob(data.job.id); try { localStorage.removeItem('math-error-draft-images'); localStorage.removeItem('math-error-draft-note'); } catch {} } catch(e) { setError(e instanceof Error ? e.message : '分析提交失败'); } finally { setBusy(false); } }
+  async function start() { if (!leaveReview()) return; setBusy(true); setError(''); setMessage(''); try { const data = await send({action:'analyze',provider,imageIds:selectedIds,model,effort,note}); setJobs(prev => [data.job,...prev.filter(item=>item.id!==data.job.id)]); setSelectedJob(data.job.id); try { localStorage.removeItem('math-error-draft-images'); localStorage.removeItem('math-error-draft-note'); } catch {} } catch(e) { setError(e instanceof Error ? e.message : '分析提交失败'); } finally { setBusy(false); } }
   function openJob(value:Job) { if (value.id !== selectedJob && !leaveReview()) return false; setSelectedJob(value.id); setSelectedIds(value.imageIds); setNote(value.note); setError(''); setMessage(''); return true; }
   function openRecord(value:NotebookRecord) { const found = jobs.find(j => j.id === value.jobId); if (found && openJob(found)) { setTab('analyze'); window.scrollTo({top:100,behavior:'smooth'}); } }
   async function saveAnalysisReview(item:Job, analysis:Analysis, expectedCount:number|null, manuallyVerified:boolean, version=item.review?.version || 0) {
@@ -215,15 +222,16 @@ export default function Page() {
   return <main>
     <header className="topbar"><div className="brand"><span className="brand-icon">∑</span><div><strong>数学错题</strong><span>把每一次错误，变成下一次的进步</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" disabled={running} onClick={()=>void connect(providerRef.current,true)}>刷新连接</button></div></header>
     <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['library','错题库'],['stats','统计'],['labels','标签管理']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
-    {tab === 'batch'&&<BatchImporter provider={provider} model={model} effort={effort} ready={connectionReady} onConfigure={()=>{setTab('analyze');window.scrollTo({top:100,behavior:'smooth'});}} onRefresh={refresh}/>} 
+    <QueueStatus queue={queue}/>
+    {tab === 'batch'&&<BatchImporter provider={provider} model={model} effort={effort} ready={connectionReady} onDirtyChange={setBatchDirty} onConfigure={()=>{setTab('analyze');window.scrollTo({top:100,behavior:'smooth'});}} onRefresh={refresh}/>}
     {tab === 'analyze' && <>
       <div className="intro"><div><p className="eyebrow">初中数学 / 整道大题</p><h1>看清错在哪里，再找到原因。</h1><p>模型先分析，你核对分类和标签后再收录。</p></div><span className="version">本地错题库</span></div>
       <div className="workspace">
         <section className="panel input-panel" aria-label="题目图片"><div className="panel-heading"><h2>题目图片</h2><span>{selectedImages.length} / 5 张</span></div><p className="muted">同一道大题可添加多张图，保留题干、图形和作答。</p>
-          <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="选择题目图片" className="file-input" disabled={busy || running} onChange={e => { void add(Array.from(e.target.files || []), uploadMode.current); e.target.value=''; }} />
-          <button className="upload-zone" disabled={busy || running} onClick={() => { uploadMode.current = 'new'; fileInput.current?.click(); }}><span className="upload-plus">＋</span><strong>{busy ? '正在处理…' : selectedImages.length ? '上传新的一道题' : '选择图片上传'}</strong><span>{selectedImages.length ? '选择后会开始新题，不会混入当前题' : 'JPG、PNG、WebP · 每张不超过20MB'}</span></button>
+          <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="选择题目图片" className="file-input" disabled={busy || reviewDirty} onChange={e => { void add(Array.from(e.target.files || []), uploadMode.current); e.target.value=''; }} />
+          <button className="upload-zone" disabled={busy || reviewDirty} onClick={() => { uploadMode.current = 'new'; fileInput.current?.click(); }}><span className="upload-plus">＋</span><strong>{busy ? '正在处理…' : selectedImages.length ? '上传新的一道题' : '选择图片上传'}</strong><span>{selectedImages.length ? '选择后会开始新题，不会混入当前题' : 'JPG、PNG、WebP · 每张不超过20MB'}</span></button>
           {!!selectedImages.length && <div className="group-actions"><span>这 {selectedImages.length} 张图属于同一道大题</span><button disabled={busy || running || selectedImages.length >= 5} onClick={() => { uploadMode.current = 'append'; fileInput.current?.click(); }}>＋ 为当前大题追加图片</button></div>}
-          <div className="sample-row"><span>用现有资料试一试</span><button disabled={busy || running} onClick={() => sample('1')}>计算题样例</button><button disabled={busy || running} onClick={() => sample('4')}>几何题样例</button></div>
+          <div className="sample-row"><span>用现有资料试一试</span><button disabled={busy || reviewDirty} onClick={() => sample('1')}>计算题样例</button><button disabled={busy || reviewDirty} onClick={() => sample('4')}>几何题样例</button></div>
           <div className="image-list">{selectedImages.map(image => <article className="image-card" key={image.id}><button className="preview" onClick={() => setZoom(image)} aria-label={`放大 ${image.name}`}><img src={imageUrl(image.id)} alt={`题目原图 ${image.name}`} /></button><div className="image-caption"><span title={image.name}>{image.name}{image.sourceImageId?' · 批量切题':''}</span>{image.sourceImageId&&<button className="text-button" onClick={()=>{const source=images.find(item=>item.id===image.sourceImageId);if(source)setZoom(source);}}>查看整页原图</button>}<button className="delete-button" disabled={busy || running} onClick={() => remove(image)}>{jobs.some(j => j.imageIds.includes(image.id)) ? '移出本题' : '删除'}</button></div></article>)}</div>
           <label className="field">补充说明 <span>可选</span><textarea value={note} onChange={e => setNote(e.target.value)} maxLength={4000} disabled={running} placeholder="例如：只分析第9题；红笔是老师订正。" rows={3} /></label>
           <label className="field">分析通道<select value={provider} disabled={running||busy} onChange={e=>changeProvider(e.target.value as 'codex'|'qwen')}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API · 直连阿里云</option></select></label>
@@ -245,7 +253,7 @@ export default function Page() {
             </section></> : running ? <div className="empty"><div className="spinner" /><h3>{job?.message}</h3><p>正在检查题干、原始作答和订正痕迹。</p></div> : job?.status === 'failed' ? <div className="empty"><h3>这次分析没有完成</h3><p>{job.message}</p><button onClick={start}>重试分析</button></div> : <div className="empty"><div className="empty-symbol">∠</div><h3>从一道真实错题开始</h3><p>分析完成后，核对主分类和错因标签再收录。</p><div className="steps"><span>01 上传原图</span><span>02 模型分析</span><span>03 人工确认</span></div></div>}
         </section>
       </div>
-      <section className="history"><div className="section-heading"><h2>全部分析记录</h2><span>{jobs.length} 次分析</span></div>{!jobs.length ? <p className="muted">完成第一道题的分析后，记录会出现在这里。</p> : <div className="history-grid">{jobs.map(j => <button className={selectedJob === j.id ? 'history-item selected' : 'history-item'} key={j.id} onClick={() => openJob(j)}><strong>{j.result?.analysis.title || '题目分析'}</strong><span>{j.provider === 'qwen' ? '千问 API' : 'Codex'} · {j.model} · {effortNames[j.effort] || j.effort}</span><small>{new Date(j.createdAt).toLocaleString('zh-CN')} · {records.some(r => r.jobId === j.id) ? '已收录' : j.status === 'completed' ? '待确认' : j.status === 'failed' ? '未完成' : '分析中'}</small></button>)}</div>}</section>
+      <section className="history"><div className="section-heading"><h2>全部分析记录</h2><span>{jobs.length} 次分析</span></div>{!jobs.length ? <p className="muted">完成第一道题的分析后，记录会出现在这里。</p> : <div className="history-grid">{jobs.map(j => <button className={selectedJob === j.id ? 'history-item selected' : 'history-item'} key={j.id} onClick={() => openJob(j)}><strong>{j.result?.analysis.title || '题目分析'}</strong><span>{j.provider === 'qwen' ? '千问 API' : 'Codex'} · {j.model} · {effortNames[j.effort] || j.effort}</span><small>{new Date(j.createdAt).toLocaleString('zh-CN')} · {records.some(r => r.jobId === j.id) ? '已收录' : j.status === 'completed' ? '待确认' : j.status === 'failed' ? '未完成' : j.status === 'queued' ? '等待分析' : '分析中'}</small></button>)}</div>}</section>
     </>}
     {tab === 'library' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">人工确认的数据</p><h1>错题库</h1><p>每张卡片代表一道完整大题，可返回原图永久校对题干、解答、错因及标签。</p></div><b>{records.length}</b></div>
       {!!records.length && <div className="library-toolbar"><a href="/api/export" target="_blank" rel="noopener noreferrer">导出全部 PDF</a><span>打开排版页后选择“保存为 PDF”</span></div>}

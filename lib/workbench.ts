@@ -1,12 +1,14 @@
 import { LocalStore } from '../verification/local-store.mjs';
 import { analyze } from '../verification/analysis.mjs';
-import type { Job, Model } from './types';
+import type { Model } from './types';
+import { createAnalysisQueue } from './analysis-queue.mjs';
 import { CodexClient } from '../verification/codex-client.mjs';
 import { publicQwenSettings } from '../verification/qwen.mjs';
 
-type Runtime = { store: LocalStore; running: boolean; models: Model[]; cachedAt: number; authenticated: boolean };
+type Runtime = { store: LocalStore; analysisQueue?: ReturnType<typeof createAnalysisQueue>; models: Model[]; cachedAt: number; authenticated: boolean };
 const shared = globalThis as typeof globalThis & { mathWorkbench?: Runtime };
-export const workbench = shared.mathWorkbench ??= { store: new LocalStore('data'), running: false, models: [], cachedAt: 0, authenticated: false };
+export const workbench: Runtime = shared.mathWorkbench ??= { store: new LocalStore('data'), models: [], cachedAt: 0, authenticated: false };
+const queue = workbench.analysisQueue ??= createAnalysisQueue({ store: workbench.store, analyze });
 
 export async function connection(provider='codex', force=false) {
   if(provider==='qwen'){
@@ -26,26 +28,5 @@ export async function connection(provider='codex', force=false) {
   } finally { client.close(); }
 }
 
-export async function runQueue() {
-  if (workbench.running) return;
-  const job = workbench.store.state.jobs.find((j: Job) => j.status === 'queued') as Job | undefined;
-  if (!job) return;
-  workbench.running = true;
-  job.status = 'running';
-  workbench.store.save();
-  try {
-    job.result = await analyze({
-      images: job.imageIds.map(id => workbench.store.imagePath(id)),
-      existingLabels: workbench.store.labels().filter(label => label.enabled).map(({ name, definition }) => ({ name, definition })),
-      provider:job.provider||'codex',model: job.model, effort: job.effort, note: job.note,
-      onProgress: (message: string) => { job.message = message; workbench.store.save(); },
-    });
-    job.status = 'completed'; job.message = '分析完成，结果已保存在本地';
-  } catch (error) {
-    job.status = 'failed'; job.message = error instanceof Error ? error.message : '分析失败，请重试';
-  } finally {
-    workbench.running = false;
-    workbench.store.save();
-    void runQueue();
-  }
-}
+export function runQueue() { queue.run(); }
+export function analysisQueueStatus() { return queue.status(); }

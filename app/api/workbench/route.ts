@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { workbench, connection, runQueue } from '../../../lib/workbench';
+import { workbench, connection, runQueue, analysisQueueStatus } from '../../../lib/workbench';
 import type { Upload, Job } from '../../../lib/types';
 import { checkLocalRequest as checkRequest } from '../../../verification/local-store.mjs';
 export const runtime = 'nodejs';
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
       return new Response(new Uint8Array(readFileSync(workbench.store.imagePath(image.id))), { headers: { 'Content-Type': image.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
     }
     if (query.has('connection')) return Response.json(await connection(query.get('provider')||'codex', query.get('refresh')==='1'));
-    return Response.json({ images: workbench.store.state.images, jobs: workbench.store.effectiveJobs(), ...workbench.store.overview() });
+    return Response.json({ images: workbench.store.state.images, jobs: workbench.store.effectiveJobs(), queue: analysisQueueStatus(), ...workbench.store.overview() });
   } catch (error) { return failure(error); }
 }
 export async function POST(request: Request) {
