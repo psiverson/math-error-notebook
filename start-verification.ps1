@@ -1,6 +1,18 @@
 param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 $mathRoot = $PSScriptRoot
+$mathLogDir = Join-Path $mathRoot 'tmp'
+New-Item -ItemType Directory -Path $mathLogDir -Force | Out-Null
+Start-Transcript -Path (Join-Path $mathLogDir 'launcher.log') -Append | Out-Null
+trap {
+    Write-Host ($_ | Out-String) -ForegroundColor Red
+    Stop-Transcript -ErrorAction SilentlyContinue | Out-Null
+    Read-Host 'Startup failed. Press Enter to close'
+    exit 1
+}
+$env:NEXT_TELEMETRY_DISABLED = '1'
+# The application resolves the current desktop or CLI runtime automatically.
+# Preserve CODEX_BINARY only when the user explicitly configured it.
 $mathUrl = 'http://127.0.0.1:3210'
 $mathReady = $false
 try {
@@ -25,4 +37,14 @@ if (-not $mathReady) {
     }
     if (-not $mathReady) { throw 'Could not start the local app. See tmp/server.stderr.log.' }
 }
-if (-not $NoBrowser) { Start-Process $mathUrl }
+if (-not $NoBrowser) {
+    $mathBrowser = @(
+        'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+        'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
+        'C:\Program Files\Google\Chrome\Application\chrome.exe'
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($mathBrowser) { Start-Process -FilePath $mathBrowser -ArgumentList @('--new-window', $mathUrl) }
+    else { Start-Process $mathUrl }
+    Write-Host "Opened $mathUrl"
+}
+Stop-Transcript | Out-Null

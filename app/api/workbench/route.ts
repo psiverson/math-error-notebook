@@ -14,8 +14,8 @@ export async function GET(request: Request) {
       const image = workbench.store.getImage(query.get('image')!) as Upload;
       return new Response(new Uint8Array(readFileSync(workbench.store.imagePath(image.id))), { headers: { 'Content-Type': image.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
     }
-    if (query.has('connection')) return Response.json(await connection(query.get('provider')||'codex'));
-    return Response.json({ images: workbench.store.state.images, jobs: workbench.store.state.jobs, ...workbench.store.overview() });
+    if (query.has('connection')) return Response.json(await connection(query.get('provider')||'codex', query.get('refresh')==='1'));
+    return Response.json({ images: workbench.store.state.images, jobs: workbench.store.effectiveJobs(), ...workbench.store.overview() });
   } catch (error) { return failure(error); }
 }
 export async function POST(request: Request) {
@@ -54,6 +54,11 @@ export async function POST(request: Request) {
       const job = workbench.store.addJob(body);
       void runQueue();
       return Response.json({ job });
+    }
+    if (body.action === 'save-review') {
+      if (typeof body.jobId !== 'string') throw new Error('分析记录编号无效');
+      const job = workbench.store.saveReview(body.jobId, { analysis: body.analysis, version: body.version, expectedCount: body.expectedCount, manuallyVerified: body.manuallyVerified });
+      return Response.json({ job, ...workbench.store.overview() });
     }
     if (body.action === 'confirm') {
       if (typeof body.jobId !== 'string' || typeof body.primaryCategory !== 'string' || !Array.isArray(body.relatedCategories) || !Array.isArray(body.labelIds)) throw new Error('确认参数无效');

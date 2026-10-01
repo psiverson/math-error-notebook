@@ -2,6 +2,8 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from '
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
+import { normalizeReview, normalizeReviewAnalysis, stableImageGroup } from '../lib/analysis-review.mjs';
+import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const knowledgeCategories = [
@@ -42,6 +44,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, image_ids TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, result_json TEXT);
+      CREATE TABLE IF NOT EXISTS analysis_reviews (image_group TEXT PRIMARY KEY, source_job_id TEXT NOT NULL REFERENCES jobs(id), analysis_json TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>=1), expected_count INTEGER CHECK(expected_count BETWEEN 0 AND 30), manually_verified INTEGER NOT NULL CHECK(manually_verified IN (0,1)));
       CREATE TABLE IF NOT EXISTS error_labels (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, definition TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS confirmed_problems (job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, primary_category TEXT NOT NULL, confirmed_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS problem_related_categories (job_id TEXT NOT NULL REFERENCES confirmed_problems(job_id) ON DELETE CASCADE, category_id TEXT NOT NULL, PRIMARY KEY(job_id, category_id));
@@ -103,6 +106,46 @@ export class LocalStore {
     const job = { id: randomUUID(), provider, imageIds, model, effort, note, createdAt: new Date().toISOString(), status: 'queued', message: '等待分析', result: null };
     this.state.jobs.unshift(job); this.save(); return job;
   }
+  review(jobId) {
+    const job = this.state.jobs.find(candidate => candidate.id === jobId);
+    if (!job) throw new Error('分析记录不存在');
+    const row = this.db.prepare('SELECT * FROM analysis_reviews WHERE image_group=?').get(stableImageGroup(job.imageIds));
+    return row ? { analysis: JSON.parse(row.analysis_json), version: row.version, updatedAt: row.updated_at, sourceJobId: row.source_job_id, expectedCount: row.expected_count, manuallyVerified: !!row.manually_verified } : null;
+  }
+  /** @param {string | {id: string}} jobOrId @returns {import('../lib/types').Job} */
+  effectiveJob(jobOrId) {
+    const id = typeof jobOrId === 'string' ? jobOrId : jobOrId?.id;
+    const raw = this.state.jobs.find(candidate => candidate.id === id);
+    if (!raw) throw new Error('分析记录不存在');
+    const job = structuredClone(raw);
+    if (job.status !== 'completed' || !job.result?.analysis) return job;
+    job.originalAnalysis = structuredClone(raw.result.analysis);
+    const review = this.review(id);
+    if (review) {
+      job.result.analysis = review.analysis;
+      const { analysis, ...metadata } = review;
+      job.review = metadata;
+    }
+    return job;
+  }
+  effectiveJobs() { return this.state.jobs.map(job => this.effectiveJob(job)); }
+  saveReview(jobId, changes) {
+    const job = this.state.jobs.find(candidate => candidate.id === jobId);
+    if (!job?.result?.analysis || job.status !== 'completed') throw new Error('只能校对已完成且有结果的分析');
+    const review = normalizeReview(changes), imageGroup = stableImageGroup(job.imageIds);
+    this.db.transaction(() => {
+      const current = this.db.prepare('SELECT version,analysis_json FROM analysis_reviews WHERE image_group=?').get(imageGroup);
+      if ((current?.version || 0) !== review.version) throw new Error('校对版本已更新，请刷新后核对最新内容再保存');
+      const previous = current ? JSON.parse(current.analysis_json) : job.result.analysis;
+      for (const field of ['sourceSubquestionLabels', 'subquestionReadingUncertain']) {
+        if (changes.analysis[field] === undefined && previous[field] !== undefined) review.analysis[field] = previous[field];
+      }
+      review.analysis = normalizeReviewAnalysis(review.analysis);
+      this.db.prepare('INSERT INTO analysis_reviews(image_group,source_job_id,analysis_json,updated_at,version,expected_count,manually_verified) VALUES(?,?,?,?,?,?,?) ON CONFLICT(image_group) DO UPDATE SET source_job_id=excluded.source_job_id,analysis_json=excluded.analysis_json,updated_at=excluded.updated_at,version=excluded.version,expected_count=excluded.expected_count,manually_verified=excluded.manually_verified')
+        .run(imageGroup, jobId, JSON.stringify(review.analysis), new Date().toISOString(), review.version + 1, review.expectedCount, Number(review.manuallyVerified));
+    }).immediate();
+    return this.effectiveJob(jobId);
+  }
   labels() { return this.db.prepare('SELECT id,name,definition,enabled,built_in AS builtIn FROM error_labels ORDER BY enabled DESC,sort_order,name').all().map(x => ({ ...x, enabled: !!x.enabled, builtIn: !!x.builtIn })); }
   addLabel(name, definition = '') {
     name = String(name).trim().slice(0, 40); definition = String(definition).trim().slice(0, 300); if (!name) throw new Error('请输入标签名称');
@@ -126,7 +169,10 @@ export class LocalStore {
     })();
   }
   confirmJob(jobId, primaryCategory, relatedCategories, labelIds) {
-    const job = this.state.jobs.find(j => j.id === jobId); if (!job?.result || job.status !== 'completed') throw new Error('只能确认已完成的分析');
+    const raw = this.state.jobs.find(j => j.id === jobId); if (!raw?.result || raw.status !== 'completed') throw new Error('只能确认已完成的分析');
+    const job = this.effectiveJob(raw), completeness = inspectQuestionCompleteness(job.result.analysis, job.review || {});
+    if (job.review && !job.result.analysis.recognizedQuestion?.trim()) throw new Error('人工校对题干为空，暂不能收录');
+    if (completeness.blocking) throw new Error(`题干小问尚未核对完整，暂不能收录：${completeness.issues.join('；')}`);
     const categoryIds = new Set(knowledgeCategories.map(x => x.id)); if (!categoryIds.has(primaryCategory)) throw new Error('请选择主知识分类');
     relatedCategories = [...new Set(relatedCategories || [])].filter(id => id !== primaryCategory); if (relatedCategories.some(id => !categoryIds.has(id))) throw new Error('关联知识分类无效');
     labelIds = [...new Set(labelIds || [])]; const validLabels = new Set(this.labels().map(x => x.id)); if (labelIds.some(id => !validLabels.has(id))) throw new Error('错因标签无效');
@@ -134,11 +180,11 @@ export class LocalStore {
     this.db.transaction(() => {
       // Image order does not create a new problem. Keep every analysis, but only
       // the most recently confirmed version of this exact image group is counted.
-      const imageGroup = JSON.stringify([...new Set(job.imageIds)].sort());
+      const imageGroup = stableImageGroup(job.imageIds);
       const previous = this.db.prepare('SELECT j.id,j.image_ids FROM confirmed_problems p JOIN jobs j ON j.id=p.job_id WHERE j.id<>?').all(jobId);
       const removeConfirmation = this.db.prepare('DELETE FROM confirmed_problems WHERE job_id=?');
       for (const candidate of previous) {
-        if (JSON.stringify([...new Set(JSON.parse(candidate.image_ids))].sort()) === imageGroup) removeConfirmation.run(candidate.id);
+        if (stableImageGroup(JSON.parse(candidate.image_ids)) === imageGroup) removeConfirmation.run(candidate.id);
       }
       this.db.prepare('INSERT INTO confirmed_problems VALUES(?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET primary_category=excluded.primary_category,updated_at=excluded.updated_at').run(jobId, primaryCategory, now, now);
       this.db.prepare('DELETE FROM problem_related_categories WHERE job_id=?').run(jobId); this.db.prepare('DELETE FROM problem_error_labels WHERE job_id=?').run(jobId);

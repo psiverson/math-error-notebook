@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 3210",
     "verify:connection": "node verification/probe.mjs",
-    "test": "node --test verification/local-store.test.mjs verification/paper-layout.test.mjs verification/figures.test.mjs verification/qwen.test.mjs verification/batch-import.test.mjs verification/knowledge-tags.test.mjs"
+    "test": "node --test verification/*.test.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^12.4.1",

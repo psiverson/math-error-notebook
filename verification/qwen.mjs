@@ -42,6 +42,7 @@ export function validateOutput(value,schema,location='结果') {
     if(!Array.isArray(value) || value.length>1000)invalid();
     value.forEach((v,i)=>validateOutput(v,schema.items,`${location}[${i}]`));
   } else if(schema.type==='string') {if(typeof value!=='string' || value.length>50000)invalid();}
+  else if(schema.type==='boolean') {if(typeof value!=='boolean')invalid();}
   else if(schema.type==='number'||schema.type==='integer') {if(typeof value!=='number' || !Number.isFinite(value) || (schema.type==='integer'&&!Number.isInteger(value)) || (schema.minimum!==undefined&&value<schema.minimum) || (schema.maximum!==undefined&&value>schema.maximum))invalid();}
   if(schema.enum && !schema.enum.includes(value))invalid();
   return value;

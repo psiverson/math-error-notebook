@@ -1,5 +1,6 @@
 import katex from 'katex';
 import { knowledgeTags } from './knowledge-tags.mjs';
+import { inspectQuestionCompleteness } from './question-completeness.mjs';
 import type { Job, NotebookRecord, KnowledgeCategory } from './types';
 
 const escape = (value: string) => value.replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]!));
@@ -16,12 +17,13 @@ export function exportHtml(records: NotebookRecord[], jobs: Job[], categories: K
     const job = jobs.find(j => j.id === record.jobId);
     if (!job?.result) throw new Error('分析结果不存在，无法导出');
     const a = job.result.analysis;
+    const completeness = inspectQuestionCompleteness(a, job.review || {});
     return `<article><header><p class="overline">初中数学错题本 · 第 ${index+1} 题 / 共 ${records.length} 题</p><h1>${escape(a.title)}</h1>${includeKnowledge ? `<p>题目关联知识：${escape(knowledgeTags(name(record.primaryCategory),record.relatedCategories.map(name)).join('、'))}</p>` : ''}<p>已确认错因：${escape(record.labels.map(l => l.name).join('、') || '未标记')}</p></header>
-      ${section('原题',a.recognizedQuestion)}${section('我的原作答',a.originalWorkSummary)}${section('订正痕迹',a.correctionSummary)}
+      ${section('原题',a.recognizedQuestion)}${completeness.status === 'needs_review' ? `<div class="warning">${section('题干与小问待核对',completeness.issues.join('\n'))}</div>` : ''}${section('我的原作答',a.originalWorkSummary)}${section('订正痕迹',a.correctionSummary)}
       <section><h2>错因分析与改正建议</h2>${a.errors.length ? a.errors.map((e,i) => `<div class="error"><h3>${i+1}. ${escape(e.label)}${e.certainty === 'needs_confirmation' ? '（待确认）' : ''}</h3>${section('位置与证据',e.location+'\n'+e.evidence)}${section('分析',e.explanation)}${section('下次怎么做',e.advice)}</div>`).join('') : '<p>模型未找到足够证据确认错误，请结合原图核对。</p>'}</section>
       ${section('正确解答',a.correctApproach)}<div class="warning">${section('易错警示',a.commonMistakeWarning || a.errors.map(e => e.advice).join('\n') || '核对题目条件、公式及全部情况。')}</div>
       ${section('需要对照原图确认',a.uncertainReadings.join('\n'))}
-      <p class="meta">分析：${escape(job.result.model)} · ${escape(job.result.effort)}　确认日期：${escape(record.updatedAt.slice(0,10))}</p>
+      <p class="meta">分析：${escape(job.result.model)} · ${escape(job.result.effort)}　确认日期：${escape(record.updatedAt.slice(0,10))}${job.review ? `　人工校对：${escape(job.review.updatedAt.slice(0,10))}` : ''}</p>
       ${job.imageIds.map((id,i) => { const img=imageData(id); return `<figure><figcaption>第 ${index+1} 题 · 原图 ${i+1}：${escape(img.name)}</figcaption><img src="${img.url}" alt="题目原图" /></figure>`; }).join('')}
       </article>`;
   }).join('');

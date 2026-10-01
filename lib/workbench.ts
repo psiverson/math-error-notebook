@@ -8,13 +8,13 @@ type Runtime = { store: LocalStore; running: boolean; models: Model[]; cachedAt:
 const shared = globalThis as typeof globalThis & { mathWorkbench?: Runtime };
 export const workbench = shared.mathWorkbench ??= { store: new LocalStore('data'), running: false, models: [], cachedAt: 0, authenticated: false };
 
-export async function connection(provider='codex') {
+export async function connection(provider='codex', force=false) {
   if(provider==='qwen'){
     const config=publicQwenSettings();
     return {authenticated:config.configured,models:[{model:config.model,displayName:config.model,defaultReasoningEffort:'thinking',supportedReasoningEfforts:[{reasoningEffort:'standard',description:'普通模式'},{reasoningEffort:'thinking',description:'深度思考'}]}]};
   }
   if(provider!=='codex')throw new Error('分析通道无效');
-  if (Date.now() - workbench.cachedAt < 60000) return { models: workbench.models, authenticated: workbench.authenticated };
+  if (!force && Date.now() - workbench.cachedAt < 60000) return { models: workbench.models, authenticated: workbench.authenticated };
   const client = new CodexClient();
   try {
     await client.initialize();
@@ -36,6 +36,7 @@ export async function runQueue() {
   try {
     job.result = await analyze({
       images: job.imageIds.map(id => workbench.store.imagePath(id)),
+      existingLabels: workbench.store.labels().filter(label => label.enabled).map(({ name, definition }) => ({ name, definition })),
       provider:job.provider||'codex',model: job.model, effort: job.effort, note: job.note,
       onProgress: (message: string) => { job.message = message; workbench.store.save(); },
     });

@@ -1,14 +1,17 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';
+import { resolveCodexRuntime } from './codex-runtime.mjs';
 
 export class CodexClient extends EventEmitter {
-  constructor() {
+  constructor(options = {}) {
     super();
     this.serial = 0;
     this.pending = new Map();
-    this.child = spawn(/* turbopackIgnore: true */ process.env.CODEX_BINARY || 'codex', ['app-server', '--stdio'], {
-      windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    this.failure = null;
+    const runtime = options.runtime || resolveCodexRuntime();
+    this.child = (options.spawn || spawn)(/* turbopackIgnore: true */ runtime.command, [...runtime.args, 'app-server', '--stdio'], {
+      windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child.stderr.on('data', () => {}); // Never expose runtime logs or credentials in the UI.
     createInterface({ input: this.child.stdout }).on('line', line => {
@@ -25,20 +28,28 @@ export class CodexClient extends EventEmitter {
       } else this.emit('notification', message);
     });
     const fail = error => {
+      if (this.failure) return;
+      this.failure = error;
       for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(error); }
       this.pending.clear();
       this.emit('closed', error);
     };
     this.child.on('error', fail);
+    this.child.stdin.on('error', fail);
     this.child.on('exit', () => fail(new Error('Codex connection closed')));
   }
-  send(message) { this.child.stdin.write(JSON.stringify(message) + '\n'); }
+  send(message) {
+    if (this.failure) throw this.failure;
+    this.child.stdin.write(JSON.stringify(message) + '\n');
+  }
   request(method, params = {}, timeoutMs = 60000) {
+    if (this.failure) return Promise.reject(this.failure);
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
-      this.send({ id, method, params });
+      try { this.send({ id, method, params }); }
+      catch (error) { clearTimeout(timer); this.pending.delete(id); reject(error); }
     });
   }
   async initialize() {

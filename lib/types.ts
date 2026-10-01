@@ -7,9 +7,11 @@ export type Analysis = {
   errors: { label: string; location: string; evidence: string; explanation: string; advice: string; certainty: 'observed' | 'needs_confirmation' }[];
   correctApproach: string; commonMistakeWarning?: string; uncertainReadings: string[];
   newLabelSuggestions: { name: string; definition: string; evidence: string }[];
+  sourceSubquestionLabels?: string[]; subquestionReadingUncertain?: boolean;
 };
 export type AnalysisResult = { provider?:'codex'|'qwen'; model: string; requestedModel: string; effort: string; analyzedAt: string; analysis: Analysis };
-export type Job = { id: string; provider?:'codex'|'qwen'; imageIds: string[]; model: string; effort: string; note: string; createdAt: string; status: string; message: string; result: AnalysisResult | null };
+export type AnalysisReview = { version:number; updatedAt:string; sourceJobId:string; expectedCount:number|null; manuallyVerified:boolean };
+export type Job = { id: string; provider?:'codex'|'qwen'; imageIds: string[]; model: string; effort: string; note: string; createdAt: string; status: string; message: string; result: AnalysisResult | null; originalAnalysis?:Analysis; review?:AnalysisReview };
 export type KnowledgeCategory = { id: string; name: string };
 export type ErrorLabel = { id: string; name: string; definition: string; enabled: boolean; builtIn: boolean };
 export type NotebookRecord = { jobId: string; primaryCategory: string; relatedCategories: string[]; labels: Pick<ErrorLabel,'id'|'name'>[]; confirmedAt: string; updatedAt: string };
