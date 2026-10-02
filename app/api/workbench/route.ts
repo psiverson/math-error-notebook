@@ -69,6 +69,24 @@ export async function POST(request: Request) {
       workbench.store.unconfirmJob(body.jobId);
       return Response.json(workbench.store.overview());
     }
+    if (body.action === 'add-category') {
+      if (typeof body.name !== 'string' || typeof body.definition !== 'string') throw new Error('分类参数无效');
+      return Response.json({ category: workbench.store.addCategory(body.name, body.definition), ...workbench.store.overview() });
+    }
+    if (body.action === 'update-category') {
+      if (typeof body.id !== 'string' || typeof body.name !== 'string' || typeof body.definition !== 'string') throw new Error('分类参数无效');
+      return Response.json({ category: workbench.store.updateCategory(body.id, { name: body.name, definition: body.definition }), ...workbench.store.overview() });
+    }
+    if (body.action === 'merge-categories') {
+      if (typeof body.sourceId !== 'string' || typeof body.targetId !== 'string') throw new Error('分类编号无效');
+      workbench.store.mergeCategory(body.sourceId, body.targetId);
+      return Response.json(workbench.store.overview());
+    }
+    if (body.action === 'delete-category') {
+      if (typeof body.id !== 'string') throw new Error('分类编号无效');
+      workbench.store.deleteCategory(body.id);
+      return Response.json(workbench.store.overview());
+    }
     if (body.action === 'add-label') {
       if (typeof body.name !== 'string' || typeof body.definition !== 'string') throw new Error('标签参数无效');
       return Response.json({ label: workbench.store.addLabel(body.name, body.definition), ...workbench.store.overview() });

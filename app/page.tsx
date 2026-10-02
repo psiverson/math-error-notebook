@@ -5,6 +5,7 @@ import FigureEditor from './FigureEditor';
 import QwenSettings from './QwenSettings';
 import BatchImporter from './BatchImporter';
 import QueueStatus from './QueueStatus';
+import KnowledgeCategorySettings, { type CategoryMutation } from './KnowledgeCategorySettings';
 import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 import { knowledgeTags, matchesKnowledge } from '../lib/knowledge-tags.mjs';
@@ -75,6 +76,8 @@ export default function Page() {
   const [mergeSource, setMergeSource] = useState(''), [mergeTarget, setMergeTarget] = useState('');
   const [draftReady, setDraftReady] = useState(false);
   const [knowledgeFilters, setKnowledgeFilters] = useState<string[]>([]);
+  const primaryCategoryRef=useRef(primaryCategory), knowledgeFiltersRef=useRef(knowledgeFilters), selectedJobRef=useRef(selectedJob);
+  primaryCategoryRef.current=primaryCategory; knowledgeFiltersRef.current=knowledgeFilters; selectedJobRef.current=selectedJob;
   const [paperIds, setPaperIds] = useState<string[]>([]);
   const [paperLayouts, setPaperLayouts] = useState<Record<string,string>>({});
   const [paperTexts, setPaperTexts] = useState<Record<string,string>>({});
@@ -111,7 +114,28 @@ export default function Page() {
     window.addEventListener('beforeunload',warn); return ()=>window.removeEventListener('beforeunload',warn);
   }, [reviewDirty]);
 
-  function applyOverview(data:any) { if (data.categories) setCategories(data.categories); if (data.labels) setLabels(data.labels); if (data.records) setRecords(data.records); if (data.stats) setStats(data.stats); if(data.queue) setQueue(data.queue); }
+  function applyOverview(data:any, replacement?:{sourceId:string;targetId:string}) {
+    if (data.categories) {
+      const next=data.categories as KnowledgeCategory[], valid=new Set(next.map(category=>category.id));
+      const remap=(id:string)=>replacement && id===replacement.sourceId ? replacement.targetId : id;
+      const savedRecord=(data.records as NotebookRecord[] | undefined)?.find(item=>item.jobId===selectedJobRef.current);
+      const mappedPrimary=remap(primaryCategoryRef.current);
+      const fallback=savedRecord && valid.has(savedRecord.primaryCategory) ? savedRecord.primaryCategory : '';
+      const nextPrimary=valid.has(mappedPrimary) ? mappedPrimary : mappedPrimary ? fallback : '';
+      primaryCategoryRef.current=nextPrimary;
+      setCategories(next); setPrimaryCategory(current=>valid.has(remap(current)) ? remap(current) : current ? fallback : '');
+      setRelatedCategories(current=>{
+        const missing=current.some(id=>!valid.has(remap(id)));
+        const related=[...new Set([...current.map(remap),...(missing ? savedRecord?.relatedCategories || [] : [])])].filter(id=>valid.has(id) && id!==nextPrimary);
+        return related.length===current.length && related.every((id,index)=>id===current[index]) ? current : related;
+      });
+      const oldFilters=knowledgeFiltersRef.current, nextFilters=[...new Set(oldFilters.map(remap))].filter(id=>id==='triangle-group' || valid.has(id));
+      if (nextFilters.length!==oldFilters.length || nextFilters.some((id,index)=>id!==oldFilters[index])) {
+        knowledgeFiltersRef.current=nextFilters; setKnowledgeFilters(nextFilters); setPaperIds([]);
+      }
+    }
+    if (data.labels) setLabels(data.labels); if (data.records) setRecords(data.records); if (data.stats) setStats(data.stats); if(data.queue) setQueue(data.queue);
+  }
   async function refresh() { const data = await api(); setImages(data.images); setJobs(data.jobs); applyOverview(data); return data; }
   function rememberChoice(target:'codex'|'qwen', choice:{model:string;effort:string}) {
     try { localStorage.setItem(`math-model-choice-${target}`, JSON.stringify(choice)); } catch {}
@@ -205,6 +229,14 @@ export default function Page() {
     try { await saveAnalysisReview(item,{...item.result.analysis,recognizedQuestion:text},item.review?.expectedCount ?? null,!!item.review?.manuallyVerified && text.trim()===item.result.analysis.recognizedQuestion.trim(),paperTextVersions[item.id] ?? item.review?.version ?? 0); }
     catch { /* The shared save action shows the error and keeps the draft. */ }
   }
+  async function changeCategory(change:CategoryMutation) {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const data=await send(change);
+      applyOverview(data,change.action==='merge-categories' ? {sourceId:change.sourceId,targetId:change.targetId} : undefined);
+      setMessage(change.action==='add-category' ? `已添加知识分类“${data.category?.name || change.name}”，可在主分类和关联分类中选择。` : change.action==='update-category' ? '知识分类已更新，分类名称和说明会用于之后的分析。' : change.action==='merge-categories' ? '知识分类已合并，历史错题分类与统计已同步更新。' : '已删除未使用的知识分类。');
+    } finally { setBusy(false); }
+  }
   async function confirm() { if (!job?.result) return; setBusy(true); setError(''); try { const data = await send({action:'confirm',jobId:job.id,primaryCategory,relatedCategories,labelIds:selectedLabels}); applyOverview(data); setMessage(record ? '已更新这道错题，统计同步完成。' : '已确认并收录到错题库，统计同步完成。'); } catch(e) { setError(e instanceof Error ? e.message : '保存失败'); } finally { setBusy(false); } }
   async function unconfirm() { if (!job) return; setBusy(true); setError(''); try { const data = await send({action:'unconfirm',jobId:job.id}); applyOverview(data); setMessage('已移出错题库，这次分析和原图仍然保留。'); } catch(e) { setError(e instanceof Error ? e.message : '移出失败'); } finally { setBusy(false); } }
   async function deleteRecord(value:NotebookRecord) {
@@ -221,7 +253,7 @@ export default function Page() {
 
   return <main>
     <header className="topbar"><div className="brand"><span className="brand-icon">∑</span><div><strong>数学错题</strong><span>把每一次错误，变成下一次的进步</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" disabled={running} onClick={()=>void connect(providerRef.current,true)}>刷新连接</button></div></header>
-    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['library','错题库'],['stats','统计'],['labels','标签管理']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
+    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
     <QueueStatus queue={queue}/>
     {tab === 'batch'&&<BatchImporter provider={provider} model={model} effort={effort} ready={connectionReady} onDirtyChange={setBatchDirty} onConfigure={()=>{setTab('analyze');window.scrollTo({top:100,behavior:'smooth'});}} onRefresh={refresh}/>}
     {tab === 'analyze' && <>
@@ -246,8 +278,9 @@ export default function Page() {
             <section className="confirm-box"><div className="confirm-title"><div><h3>{record ? '已收录，可继续修正' : '人工确认后收录'}</h3><p>这里保存分类与标签；待确认的错因不自动勾选，知识统计只计主分类。</p></div>{record && <span>已确认</span>}</div>
               {reviewDirty && <p className="alert">请先保存或取消上方的题干与分析校对。</p>}
               {incompleteQuestion && <p className="alert">题干存在已知的小问遗漏，请先在上方校对后再收录。</p>}
-              <label className="field">主知识分类<select value={primaryCategory} onChange={e => { setPrimaryCategory(e.target.value); setRelatedCategories(prev => prev.filter(x => x !== e.target.value)); }}><option value="">请选择</option>{categories.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
-              <fieldset><legend>关联知识分类 <small>可选，不进入知识统计</small></legend><div className="check-grid">{categories.filter(c => c.id !== primaryCategory).map(c => <label key={c.id}><input type="checkbox" checked={relatedCategories.includes(c.id)} onChange={() => setRelatedCategories(prev => prev.includes(c.id) ? prev.filter(x => x !== c.id) : [...prev,c.id])} />{c.name}</label>)}</div></fieldset>
+              <div className="category-selection-heading"><strong>知识分类选择</strong><button className="text-button" disabled={busy} onClick={()=>changeTab('labels')}>管理知识分类 / 自定义分类</button></div>
+              <label className="field">主知识分类<select value={primaryCategory} onChange={e => { setPrimaryCategory(e.target.value); setRelatedCategories(prev => prev.filter(x => x !== e.target.value)); }}><option value="">请选择</option>{categories.map(c => <option value={c.id} key={c.id} title={c.definition}>{c.name}</option>)}</select></label>
+              <fieldset><legend>关联知识分类 <small>可选，不进入知识统计</small></legend><p className="category-selection-help">{primaryCategory ? `“${categoryName(primaryCategory)}”已选为主分类，关联列表不会重复显示它。` : '关联列表会排除已选主分类，同一分类无需重复勾选。'}</p><div className="check-grid">{categories.filter(c => c.id !== primaryCategory).map(c => <label key={c.id} title={c.definition}><input type="checkbox" checked={relatedCategories.includes(c.id)} onChange={() => setRelatedCategories(prev => prev.includes(c.id) ? prev.filter(x => x !== c.id) : [...prev,c.id])} />{c.name}</label>)}</div></fieldset>
               <fieldset><legend>错因标签 <small>可多选，每项独立统计</small></legend><div className="check-grid">{labels.filter(l => l.enabled).map(l => <label key={l.id}><input type="checkbox" checked={selectedLabels.includes(l.id)} onChange={() => setSelectedLabels(prev => prev.includes(l.id) ? prev.filter(x => x !== l.id) : [...prev,l.id])} />{l.name}</label>)}</div></fieldset>
               <div className="confirm-actions"><button className="primary confirm-button" disabled={!primaryCategory || busy || reviewDirty || incompleteQuestion} onClick={confirm}>{record ? '保存修正' : '确认并收录错题'}</button>{record && <button className="remove-record" disabled={busy} onClick={unconfirm}>移出错题库</button>}</div>
             </section></> : running ? <div className="empty"><div className="spinner" /><h3>{job?.message}</h3><p>正在检查题干、原始作答和订正痕迹。</p></div> : job?.status === 'failed' ? <div className="empty"><h3>这次分析没有完成</h3><p>{job.message}</p><button onClick={start}>重试分析</button></div> : <div className="empty"><div className="empty-symbol">∠</div><h3>从一道真实错题开始</h3><p>分析完成后，核对主分类和错因标签再收录。</p><div className="steps"><span>01 上传原图</span><span>02 模型分析</span><span>03 人工确认</span></div></div>}
@@ -259,7 +292,7 @@ export default function Page() {
       {!!records.length && <div className="library-toolbar"><a href="/api/export" target="_blank" rel="noopener noreferrer">导出全部 PDF</a><span>打开排版页后选择“保存为 PDF”</span></div>}
       {!!records.length && <form id="paper-export" className="paper-toolbar" action="/api/export" method="post" target="_blank" rel="noopener" onSubmit={event=>{if(incompletePaper){event.preventDefault();setError('所选题目有小问遗漏，请先核对题干。');}}}>
         <div><strong>勾选题干 · 组卷重练</strong><p>按下方顺序组卷；填空题每页 3 题，简答 / 材料题每页 1 题。勾选后可核对、修改本次导出的题干。</p></div>
-        <fieldset><legend>按知识分类挑选题目</legend><p>匹配主分类或关联分类，多选时满足任意一个即可。切换分类会清空已选题目，请重新勾选。</p><div className="check-grid">{[{id:'triangle-group',name:'三角形（全等、相似、三角比）'},...categories].map(c=><label key={c.id}><input type="checkbox" checked={knowledgeFilters.includes(c.id)} onChange={e=>changeKnowledgeFilters(e.target.checked?[...knowledgeFilters,c.id]:knowledgeFilters.filter(id=>id!==c.id))}/>{c.name}（{records.filter(r=>matchesKnowledge(r,[c.id])).length}）</label>)}</div><button type="button" onClick={()=>changeKnowledgeFilters([])}>显示全部分类</button><p>当前匹配 {filteredRecords.length} 题 / 共 {records.length} 题</p></fieldset><div className="paper-controls"><label><input type="checkbox" checked={filteredRecords.length > 0 && paperRecords.length === filteredRecords.length} disabled={!filteredRecords.length} onChange={e => setPaperIds(e.target.checked ? filteredRecords.map(r => r.jobId) : [])} />全选筛选结果</label><span>已选 {paperRecords.length} 题</span><button type="submit" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button></div>
+        <fieldset><legend>按知识分类挑选题目</legend><p>匹配主分类或关联分类，多选时满足任意一个即可。切换分类会清空已选题目，请重新勾选。</p><div className="check-grid">{[{id:'triangle-group',name:'三角形相关（含全等、相似、勾股、三角比）'},...categories].map(c=><label key={c.id}><input type="checkbox" checked={knowledgeFilters.includes(c.id)} onChange={e=>changeKnowledgeFilters(e.target.checked?[...knowledgeFilters,c.id]:knowledgeFilters.filter(id=>id!==c.id))}/>{c.name}（{records.filter(r=>matchesKnowledge(r,[c.id])).length}）</label>)}</div><button type="button" onClick={()=>changeKnowledgeFilters([])}>显示全部分类</button><p>当前匹配 {filteredRecords.length} 题 / 共 {records.length} 题</p></fieldset><div className="paper-controls"><label><input type="checkbox" checked={filteredRecords.length > 0 && paperRecords.length === filteredRecords.length} disabled={!filteredRecords.length} onChange={e => setPaperIds(e.target.checked ? filteredRecords.map(r => r.jobId) : [])} />全选筛选结果</label><span>已选 {paperRecords.length} 题</span><button type="submit" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button></div>
         <p>导出题干、已保存配图和作答空白。几何图优先从原图裁取，无法分离时可重绘并核对后采用。</p>{incompletePaper && <p className="alert" role="alert">所选题目存在已知的小问遗漏，请在下方补全题干后导出。</p>}
         {paperRecords.map(r => <input key={r.jobId} type="hidden" name="job" value={r.jobId} />)}
       </form>}
@@ -272,12 +305,14 @@ export default function Page() {
         <div className="library-actions"><a href={`/api/export?job=${encodeURIComponent(r.jobId)}`} target="_blank" rel="noopener noreferrer">导出 PDF</a><button disabled={busy} className="delete-button" onClick={() => deleteRecord(r)}>删除</button></div></article>; })}</div>}
     </section>}
     {tab === 'stats' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">只统计已确认错题</p><h1>错题统计</h1><p>主知识分类每题计一次；多项错因分别计数。</p></div><b>{stats.total}</b></div><div className="stats-grid"><article className="panel stat-card"><div className="panel-heading"><h2>知识分类</h2><span>按主分类</span></div><Bars rows={stats.knowledge} total={stats.total} /></article><article className="panel stat-card"><div className="panel-heading"><h2>错误原因</h2><span>多标签独立计数</span></div><Bars rows={stats.errors} total={stats.total} /></article></div></section>}
-    {tab === 'labels' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">维护统一口径</p><h1>错因标签</h1><p>分析使用当前启用标签及判断标准。改名、停用或合并会影响之后的分析；已有统计仍保留。</p></div><b>{labels.filter(x => x.enabled).length}</b></div>
+    {tab === 'labels' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">按教材维护分类与判断标准</p><h1>分类与标签</h1><p>知识分类说明题目考察什么，错因标签说明为什么做错。</p></div></div>
       {message && <p className="success">{message}</p>}{error && <p className="alert">{error}</p>}
+      <KnowledgeCategorySettings categories={categories} records={records} busy={busy} onChange={changeCategory}/>
+      <section className="error-label-settings" aria-label="错因标签管理"><div className="settings-heading"><div><h2>错因标签</h2><p>分析使用当前启用标签及判断标准。改名、停用或合并会影响之后的分析；已有统计仍保留。</p></div><span>{labels.filter(x=>x.enabled).length} 个启用标签</span></div>
       <div className="label-layout"><article className="panel"><h2>现有标签</h2><div className="label-list">{labels.map(label => <div className={label.enabled ? 'label-row' : 'label-row disabled'} key={label.id}><div><strong>{label.name}</strong>{label.builtIn && <small>内置</small>}<p>{label.definition || '暂无说明'}</p></div><button onClick={() => editLabel(label)}>编辑</button><button onClick={() => toggleLabel(label)}>{label.enabled ? '停用' : '启用'}</button></div>)}</div></article>
         <aside><article className="panel"><h2>添加自定义标签</h2><label className="field">名称<input value={labelName} maxLength={40} onChange={e => setLabelName(e.target.value)} /></label><label className="field">判断标准<textarea value={labelDefinition} maxLength={300} rows={3} onChange={e => setLabelDefinition(e.target.value)} /></label><button className="primary" disabled={!labelName.trim() || busy} onClick={() => addCustomLabel()}>添加标签</button></article>
           <article className="panel merge-box"><h2>合并重复标签</h2><p className="muted">来源标签会移除，历史错题自动改用目标标签。</p><select value={mergeSource} onChange={e => setMergeSource(e.target.value)}><option value="">来源标签</option>{labels.map(l => <option value={l.id} key={l.id}>{l.name}</option>)}</select><select value={mergeTarget} onChange={e => setMergeTarget(e.target.value)}><option value="">目标标签</option>{labels.filter(l => l.id !== mergeSource).map(l => <option value={l.id} key={l.id}>{l.name}</option>)}</select><button disabled={!mergeSource || !mergeTarget || busy} onClick={mergeLabels}>合并</button></article></aside>
-      </div></section>}
+      </div></section></section>}
     <footer>数据保存在本机 SQLite 数据库中；旧验证记录已保留并一次性导入。</footer>
     {zoom && <dialog ref={dialogRef} onClose={() => setZoom(null)} className="image-dialog"><div><strong>{zoom.name} · 原图</strong><button onClick={() => dialogRef.current?.close()} autoFocus>关闭</button></div><img src={imageUrl(zoom.id)} alt={`放大的原图 ${zoom.name}`} /></dialog>}
   </main>;

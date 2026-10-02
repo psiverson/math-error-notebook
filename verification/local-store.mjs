@@ -4,15 +4,21 @@ import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { normalizeReview, normalizeReviewAnalysis, stableImageGroup } from '../lib/analysis-review.mjs';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
+import { defaultKnowledgeCategories, KNOWLEDGE_CATEGORY_SEED_VERSION } from '../lib/knowledge-categories.mjs';
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export const knowledgeCategories = [
-  ['rational','有理数'],['equation','方程'],['ratio','比与比例'],['circle','圆'],['solid','立体图形'],
-  ['algebra','整式分式'],['inequality','不等式'],['parallel','平行线'],['congruence','三角形全等'],
-  ['radical','二次根式'],['quadratic-equation','一元二次方程'],['linear-function','一次函数'],
-  ['inverse-function','反比例函数'],['quadratic-function','二次函数'],['similarity','相似'],
-  ['trigonometry','三角比'],['statistics','概率统计'],
-].map(([id,name]) => ({ id, name }));
+// Keep the old import working for callers that need the default catalog.
+// Live confirmation, statistics and exports must use store.categories().
+export const knowledgeCategories = defaultKnowledgeCategories;
+const maximumCategories = 200;
+function categoryText(value, field, maximum, required = false) {
+  const checked = typeof value === 'string' ? (required ? value : value.replace(/[\r\n\t]/g, '')) : '';
+  if (typeof value !== 'string' || value.length > maximum || /[\p{Cc}\p{Cf}]/u.test(checked) || (required && !value.trim())) throw new Error(`${field}须为${required ? '非空' : ''}文字，最多 ${maximum} 字，且不能包含控制字符`);
+  return value.trim();
+}
+const categoryNameKey = name => name.normalize('NFKC').toLowerCase();
+function categoryId(value) { if (typeof value !== 'string' || !value || value.length > 100) throw new Error('分类编号无效'); return value; }
+function categoryWriteError(error) { if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new Error('分类名称已存在'); throw error; }
 const initialLabels = [
   ['笔误／抄写错误','抄写数字、字母或符号有误。'],['审题遗漏','遗漏题干明确条件或要求。'],
   ['概念理解错误','对概念、定义或性质理解错误。'],['定理使用条件错误','使用定理时条件不成立或方向错误。'],
@@ -46,6 +52,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, image_ids TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, result_json TEXT);
       CREATE TABLE IF NOT EXISTS analysis_reviews (image_group TEXT PRIMARY KEY, source_job_id TEXT NOT NULL REFERENCES jobs(id), analysis_json TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>=1), expected_count INTEGER CHECK(expected_count BETWEEN 0 AND 30), manually_verified INTEGER NOT NULL CHECK(manually_verified IN (0,1)));
       CREATE TABLE IF NOT EXISTS error_labels (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, definition TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS knowledge_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, definition TEXT NOT NULL, built_in INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL, name_key TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS confirmed_problems (job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, primary_category TEXT NOT NULL, confirmed_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS problem_related_categories (job_id TEXT NOT NULL REFERENCES confirmed_problems(job_id) ON DELETE CASCADE, category_id TEXT NOT NULL, PRIMARY KEY(job_id, category_id));
       CREATE TABLE IF NOT EXISTS problem_error_labels (job_id TEXT NOT NULL REFERENCES confirmed_problems(job_id) ON DELETE CASCADE, label_id TEXT NOT NULL REFERENCES error_labels(id), PRIMARY KEY(job_id, label_id));
@@ -53,6 +60,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS batch_image_provenance (image_id TEXT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE, source_image_id TEXT NOT NULL REFERENCES images(id), crop_json TEXT NOT NULL);
     `);
     if(!this.db.prepare('PRAGMA table_info(jobs)').all().some(column=>column.name==='provider')) this.db.exec("ALTER TABLE jobs ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex'");
+    this.seedCategories();
     const seed = this.db.prepare('INSERT OR IGNORE INTO error_labels(id,name,definition,enabled,built_in,sort_order) VALUES(?,?,?,?,?,?)');
     if (!this.db.prepare("SELECT 1 FROM meta WHERE key='labels_seeded'").get()) {
       this.db.transaction(() => {
@@ -106,6 +114,27 @@ export class LocalStore {
     const job = { id: randomUUID(), provider, imageIds, model, effort, note, createdAt: new Date().toISOString(), status: 'queued', message: '等待分析', result: null };
     this.state.jobs.unshift(job); this.save(); return job;
   }
+  seedCategories() {
+    const versionKey = `knowledge_categories_seeded:${KNOWLEDGE_CATEGORY_SEED_VERSION}`;
+    if (this.db.prepare('SELECT 1 FROM meta WHERE key=?').get(versionKey)) return;
+    this.db.transaction(() => {
+      const wasSeeded = this.db.prepare('SELECT 1 FROM meta WHERE key=?');
+      const remember = this.db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)');
+      const insert = this.db.prepare('INSERT OR IGNORE INTO knowledge_categories(id,name,definition,built_in,sort_order,name_key) VALUES(?,?,?,?,?,?)');
+      const nextOrder = this.db.prepare('SELECT COALESCE(MAX(sort_order),-1)+1 n FROM knowledge_categories');
+      const now = new Date().toISOString();
+      for (const category of defaultKnowledgeCategories) {
+        // Remember each ID as well as the catalog version: later catalog updates
+        // must not resurrect a default that the user deleted or merged away.
+        const idKey = `knowledge_category_seeded:${category.id}`;
+        if (wasSeeded.get(idKey)) continue;
+        const name = categoryText(category.name, '分类名称', 60, true), definition = categoryText(category.definition || '', '分类定义', 2000);
+        insert.run(category.id, name, definition, 1, nextOrder.get().n, categoryNameKey(name));
+        remember.run(idKey, now);
+      }
+      remember.run(versionKey, now);
+    }).immediate();
+  }
   review(jobId) {
     const job = this.state.jobs.find(candidate => candidate.id === jobId);
     if (!job) throw new Error('分析记录不存在');
@@ -146,6 +175,57 @@ export class LocalStore {
     }).immediate();
     return this.effectiveJob(jobId);
   }
+  categories() {
+    return this.db.prepare('SELECT id,name,definition,built_in AS builtIn FROM knowledge_categories ORDER BY sort_order,name').all().map(category => ({ ...category, builtIn: !!category.builtIn }));
+  }
+  addCategory(name, definition = '') {
+    name = categoryText(name, '分类名称', 60, true); definition = categoryText(definition, '分类定义', 2000);
+    const id = randomUUID();
+    try {
+      this.db.transaction(() => {
+        if (this.db.prepare('SELECT COUNT(*) n FROM knowledge_categories').get().n >= maximumCategories) throw new Error('知识分类最多保留 200 项，请先合并或删除未用分类');
+        const order = this.db.prepare('SELECT COALESCE(MAX(sort_order),-1)+1 n FROM knowledge_categories').get().n;
+        this.db.prepare('INSERT INTO knowledge_categories(id,name,definition,built_in,sort_order,name_key) VALUES(?,?,?,?,?,?)').run(id, name, definition, 0, order, categoryNameKey(name));
+      }).immediate();
+    } catch (error) { categoryWriteError(error); }
+    return this.categories().find(category => category.id === id);
+  }
+  updateCategory(id, changes) {
+    id = categoryId(id);
+    const current = this.db.prepare('SELECT * FROM knowledge_categories WHERE id=?').get(id);
+    if (!current) throw new Error('分类不存在');
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error('分类参数无效');
+    const name = categoryText(changes.name === undefined ? current.name : changes.name, '分类名称', 60, true);
+    const definition = categoryText(changes.definition === undefined ? current.definition : changes.definition, '分类定义', 2000);
+    try { this.db.prepare('UPDATE knowledge_categories SET name=?,definition=?,name_key=? WHERE id=?').run(name, definition, categoryNameKey(name), id); }
+    catch (error) { categoryWriteError(error); }
+    return this.categories().find(category => category.id === id);
+  }
+  mergeCategory(sourceId, targetId) {
+    sourceId = categoryId(sourceId); targetId = categoryId(targetId);
+    if (sourceId === targetId) throw new Error('请选择两个不同分类');
+    this.db.transaction(() => {
+      const exists = this.db.prepare('SELECT 1 FROM knowledge_categories WHERE id=?');
+      if (!exists.get(sourceId) || !exists.get(targetId)) throw new Error('分类不存在');
+      const now = new Date().toISOString();
+      this.db.prepare('UPDATE confirmed_problems SET updated_at=? WHERE job_id IN (SELECT job_id FROM problem_related_categories WHERE category_id=?)').run(now, sourceId);
+      this.db.prepare('UPDATE confirmed_problems SET primary_category=?,updated_at=? WHERE primary_category=?').run(targetId, now, sourceId);
+      this.db.prepare('INSERT OR IGNORE INTO problem_related_categories(job_id,category_id) SELECT r.job_id,? FROM problem_related_categories r JOIN confirmed_problems p ON p.job_id=r.job_id WHERE r.category_id=? AND p.primary_category<>?').run(targetId, sourceId, targetId);
+      this.db.prepare('DELETE FROM problem_related_categories WHERE category_id=?').run(sourceId);
+      this.db.prepare('DELETE FROM problem_related_categories WHERE category_id=? AND job_id IN (SELECT job_id FROM confirmed_problems WHERE primary_category=?)').run(targetId, targetId);
+      this.db.prepare('DELETE FROM knowledge_categories WHERE id=?').run(sourceId);
+    }).immediate();
+  }
+  deleteCategory(id) {
+    id = categoryId(id);
+    this.db.transaction(() => {
+      if (!this.db.prepare('SELECT 1 FROM knowledge_categories WHERE id=?').get(id)) throw new Error('分类不存在');
+      const used = this.db.prepare('SELECT 1 FROM confirmed_problems WHERE primary_category=? UNION ALL SELECT 1 FROM problem_related_categories WHERE category_id=? LIMIT 1').get(id, id);
+      if (used) throw new Error('该分类已被错题使用，请先合并到其他分类');
+      if (this.db.prepare('SELECT COUNT(*) n FROM knowledge_categories').get().n <= 1) throw new Error('至少保留一个知识分类');
+      this.db.prepare('DELETE FROM knowledge_categories WHERE id=?').run(id);
+    }).immediate();
+  }
   labels() { return this.db.prepare('SELECT id,name,definition,enabled,built_in AS builtIn FROM error_labels ORDER BY enabled DESC,sort_order,name').all().map(x => ({ ...x, enabled: !!x.enabled, builtIn: !!x.builtIn })); }
   addLabel(name, definition = '') {
     name = String(name).trim().slice(0, 40); definition = String(definition).trim().slice(0, 300); if (!name) throw new Error('请输入标签名称');
@@ -173,7 +253,7 @@ export class LocalStore {
     const job = this.effectiveJob(raw), completeness = inspectQuestionCompleteness(job.result.analysis, job.review || {});
     if (job.review && !job.result.analysis.recognizedQuestion?.trim()) throw new Error('人工校对题干为空，暂不能收录');
     if (completeness.blocking) throw new Error(`题干小问尚未核对完整，暂不能收录：${completeness.issues.join('；')}`);
-    const categoryIds = new Set(knowledgeCategories.map(x => x.id)); if (!categoryIds.has(primaryCategory)) throw new Error('请选择主知识分类');
+    const categoryIds = new Set(this.categories().map(x => x.id)); if (!categoryIds.has(primaryCategory)) throw new Error('请选择主知识分类');
     relatedCategories = [...new Set(relatedCategories || [])].filter(id => id !== primaryCategory); if (relatedCategories.some(id => !categoryIds.has(id))) throw new Error('关联知识分类无效');
     labelIds = [...new Set(labelIds || [])]; const validLabels = new Set(this.labels().map(x => x.id)); if (labelIds.some(id => !validLabels.has(id))) throw new Error('错因标签无效');
     const now = new Date().toISOString();
@@ -203,10 +283,10 @@ export class LocalStore {
     return this.db.prepare('SELECT * FROM confirmed_problems ORDER BY confirmed_at DESC').all().map(row => ({ jobId: row.job_id, primaryCategory: row.primary_category, relatedCategories: related.all(row.job_id).map(x => x.category_id), labels: labels.all(row.job_id), confirmedAt: row.confirmed_at, updatedAt: row.updated_at }));
   }
   overview() {
-    const records = this.records(), categoryCounts = new Map(knowledgeCategories.map(x => [x.id, 0])), errorCounts = new Map();
+    const categories = this.categories(), records = this.records(), categoryCounts = new Map(categories.map(x => [x.id, 0])), errorCounts = new Map();
     records.forEach(x => { categoryCounts.set(x.primaryCategory, (categoryCounts.get(x.primaryCategory) || 0) + 1); x.labels.forEach(label => errorCounts.set(label.id, (errorCounts.get(label.id) || 0) + 1)); });
-    return { categories: knowledgeCategories, labels: this.labels(), records, stats: { total: records.length,
-      knowledge: knowledgeCategories.map(x => ({ ...x, count: categoryCounts.get(x.id) || 0 })).filter(x => x.count).sort((a,b) => b.count - a.count),
+    return { categories, labels: this.labels(), records, stats: { total: records.length,
+      knowledge: categories.map(x => ({ id: x.id, name: x.name, count: categoryCounts.get(x.id) || 0 })).filter(x => x.count).sort((a,b) => b.count - a.count),
       errors: this.labels().map(x => ({ id: x.id, name: x.name, count: errorCounts.get(x.id) || 0 })).filter(x => x.count).sort((a,b) => b.count - a.count),
     }};
   }

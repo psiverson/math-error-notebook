@@ -174,3 +174,19 @@ test('外部首次调度数据库错误仍向调用方反馈且不发送模型�
   assert.equal(fake.calls.length, 0);
   assert.equal(queue.status().running, 0);
 });
+
+test('排队题在实际开始时读取最新自定义分类，不回写正在分析题目的词库', async t => {
+  const {store,job}=fixture(t);
+  job('one');job('two');job('three');
+  const custom=store.addCategory('几何综合（坐标）','最初定义');
+  const fake=controlledAnalyzer(),queue=createAnalysisQueue({store,analyze:fake.analyze});
+  queue.run();
+  assert.ok(fake.calls[0].existingCategories.some(category=>category.name==='几何综合（坐标）'));
+  store.updateCategory(custom.id,{name:'坐标综合（辅助线）',definition:'修改后的定义'});
+  fake.finish('one');await tick();
+  assert.ok(fake.calls[0].existingCategories.some(category=>category.name==='几何综合（坐标）'));
+  assert.ok(!fake.calls[2].existingCategories.some(category=>category.name==='几何综合（坐标）'));
+  assert.deepEqual(fake.calls[2].existingCategories.find(category=>category.name==='坐标综合（辅助线）'),{name:'坐标综合（辅助线）',definition:'修改后的定义'});
+  fake.finish('two');fake.finish('three');await queue.whenIdle();
+  assert.equal(fake.maximum,2);
+});
