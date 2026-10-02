@@ -10,6 +10,7 @@ import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 import { knowledgeTags, matchesKnowledge } from '../lib/knowledge-tags.mjs';
 import { effortNames, modelDisplayName, selectModelSettings } from '../lib/model-selection.mjs';
+import { HISTORY_PAGE_SIZE, historyPageWindow } from '../lib/history-pagination.mjs';
 import type { Upload, Model, Job, Analysis, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics, QueueState } from '../lib/types';
 
 const endpoint = '/api/workbench';
@@ -64,6 +65,8 @@ export default function Page() {
   const [provider,setProvider]=useState<'codex'|'qwen'>('codex'),[connectionReady,setConnectionReady]=useState(false);
   const providerRef=useRef<'codex'|'qwen'>('codex'),connectionRequest=useRef(0);
   const [images, setImages] = useState<Upload[]>([]), [selectedIds, setSelectedIds] = useState<string[]>([]), [jobs, setJobs] = useState<Job[]>([]);
+  const [historyPage, setHistoryPage] = useState(1);
+  const refreshRequest = useRef(0), deletingJob = useRef<string | null>(null);
   const [categories, setCategories] = useState<KnowledgeCategory[]>([]), [labels, setLabels] = useState<ErrorLabel[]>([]), [records, setRecords] = useState<NotebookRecord[]>([]);
   const [stats, setStats] = useState<Statistics>({ total:0, knowledge:[], errors:[] });
   const [queue, setQueue] = useState<QueueState>({concurrency:2,running:0,queued:0,completed:0,failed:0});
@@ -98,6 +101,9 @@ export default function Page() {
   const selectedImages = selectedIds.map(id => images.find(i => i.id === id)).filter((i): i is Upload => !!i), selectedModel = models.find(m => m.model === model);
   const categoryName = (id:string) => categories.find(x => x.id === id)?.name || id;
   const incompleteQuestion = !!job?.result && inspectQuestionCompleteness(job.result.analysis, job.review || {}).blocking;
+  const historyWindow = historyPageWindow(jobs.length, historyPage);
+  const historyJobs = jobs.slice(historyWindow.start, historyWindow.end);
+  useEffect(() => { if (historyPage !== historyWindow.page) setHistoryPage(historyWindow.page); }, [historyPage, historyWindow.page]);
 
   function leaveReview() {
     if (reviewDirty && !window.confirm('有尚未保存的题干或分析校对，继续会放弃这些修改。')) return false;
@@ -136,7 +142,15 @@ export default function Page() {
     }
     if (data.labels) setLabels(data.labels); if (data.records) setRecords(data.records); if (data.stats) setStats(data.stats); if(data.queue) setQueue(data.queue);
   }
-  async function refresh() { const data = await api(); setImages(data.images); setJobs(data.jobs); applyOverview(data); return data; }
+  async function refresh() {
+    const request=++refreshRequest.current;
+    const data=await api();
+    // A response begun before deletion must not restore the removed record.
+    if (request===refreshRequest.current && !deletingJob.current) {
+      setImages(data.images); setJobs(data.jobs); applyOverview(data);
+    }
+    return data;
+  }
   function rememberChoice(target:'codex'|'qwen', choice:{model:string;effort:string}) {
     try { localStorage.setItem(`math-model-choice-${target}`, JSON.stringify(choice)); } catch {}
   }
@@ -172,7 +186,7 @@ export default function Page() {
       localStorage.setItem('math-error-draft-note', note);
     } catch {}
   }, [selectedIds, selectedJob, note, draftReady]);
-  useEffect(() => { const timer = setInterval(() => void refresh().catch(e => setError(e.message)), jobs.some(j => ['queued','running'].includes(j.status)) ? 2000 : 5000); return () => clearInterval(timer); }, [jobs.some(j => ['queued','running'].includes(j.status))]);
+  useEffect(() => { const timer = setInterval(() => { if (!deletingJob.current) void refresh().catch(e => setError(e.message)); }, jobs.some(j => ['queued','running'].includes(j.status)) ? 2000 : 5000); return () => clearInterval(timer); }, [jobs.some(j => ['queued','running'].includes(j.status))]);
   useEffect(() => { if (zoom) dialogRef.current?.showModal(); }, [zoom]);
   useEffect(() => {
     if (!job?.result) { initializedReview.current = null; return; }
@@ -207,7 +221,7 @@ export default function Page() {
   }
   async function sample(value:string) { if (!leaveReview()) return; setBusy(true); setError(''); try { const data = await send({action:'sample',sample:value}); setImages(prev => [...prev,...data.images]); setSelectedIds([data.images[0].id]); setSelectedJob(null); setNote(value === '1' ? '仅分析上半页第9题三角比计算题，忽略下方第10题。' : '分析这道几何大题的所有小问，以整道题为单位。'); setMessage('已新建一道样例错题。'); } catch(e) { setError(e instanceof Error ? e.message : '载入失败'); } finally { setBusy(false); } }
   async function remove(image:Upload) { if (!leaveReview()) return; setBusy(true); setError(''); try { const used = jobs.some(j => j.imageIds.includes(image.id)); if (!used) { await api(endpoint,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:image.id})}); setImages(prev => prev.filter(i => i.id !== image.id)); } setSelectedIds(prev => prev.filter(id => id !== image.id)); setSelectedJob(null); setMessage(used ? '已从当前选择中移除。历史分析仍保留这张原图。' : `已删除上传项 ${image.name}，电脑上的源文件未改动。`); } catch(e) { setError(e instanceof Error ? e.message : '删除失败'); } finally { setBusy(false); } }
-  async function start() { if (!leaveReview()) return; setBusy(true); setError(''); setMessage(''); try { const data = await send({action:'analyze',provider,imageIds:selectedIds,model,effort,note}); setJobs(prev => [data.job,...prev.filter(item=>item.id!==data.job.id)]); setSelectedJob(data.job.id); try { localStorage.removeItem('math-error-draft-images'); localStorage.removeItem('math-error-draft-note'); } catch {} } catch(e) { setError(e instanceof Error ? e.message : '分析提交失败'); } finally { setBusy(false); } }
+  async function start() { if (!leaveReview()) return; setBusy(true); setError(''); setMessage(''); try { const data = await send({action:'analyze',provider,imageIds:selectedIds,model,effort,note}); setJobs(prev => [data.job,...prev.filter(item=>item.id!==data.job.id)]); setSelectedJob(data.job.id); setHistoryPage(1); try { localStorage.removeItem('math-error-draft-images'); localStorage.removeItem('math-error-draft-note'); } catch {} } catch(e) { setError(e instanceof Error ? e.message : '分析提交失败'); } finally { setBusy(false); } }
   function openJob(value:Job) { if (value.id !== selectedJob && !leaveReview()) return false; setSelectedJob(value.id); setSelectedIds(value.imageIds); setNote(value.note); setError(''); setMessage(''); return true; }
   function openRecord(value:NotebookRecord) { const found = jobs.find(j => j.id === value.jobId); if (found && openJob(found)) { setTab('analyze'); window.scrollTo({top:100,behavior:'smooth'}); } }
   async function saveAnalysisReview(item:Job, analysis:Analysis, expectedCount:number|null, manuallyVerified:boolean, version=item.review?.version || 0) {
@@ -245,6 +259,37 @@ export default function Page() {
     setBusy(true); setError(''); setMessage('');
     try { applyOverview(await send({action:'unconfirm',jobId:value.jobId})); setMessage('已从错题库删除，统计已更新。原图和分析记录保留，可重新收录。'); }
     catch(e) { setError(e instanceof Error ? e.message : '删除失败'); } finally { setBusy(false); }
+  }
+  async function deleteAnalysis(value:Job) {
+    if (busy || deletingJob.current || value.status==='running') return;
+    const title=value.result?.analysis.title || '题目分析';
+    const collected=records.some(item=>item.jobId===value.id);
+    const warning=[`删除分析记录“${title}”？`,
+      value.status==='queued' ? '这道题尚在等待分析，删除会取消它的排队。' : '这次分析记录将永久删除。',
+      collected ? '这道题已收录，将同步从错题库和统计中移除。' : '',
+      value.id===selectedJobRef.current && reviewDirty ? '当前题干或分析有未保存修改，删除后这些修改会丢弃。' : '',
+      '原始图片保留。此操作无法撤销。'].filter(Boolean).join('\n');
+    if (!window.confirm(warning)) return;
+    deletingJob.current=value.id; ++refreshRequest.current;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const data=await send({action:'delete-analysis',jobId:value.id});
+      ++refreshRequest.current;
+      setJobs(previous=>(data.jobs || previous).filter((item:Job)=>item.id!==value.id));
+      setPaperIds(previous=>previous.filter(id=>id!==value.id));
+      setPaperLayouts(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>id!==value.id)));
+      setPaperTexts(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>id!==value.id)));
+      setPaperTextVersions(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>id!==value.id)));
+      setFigureBusy(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>id!==value.id)));
+      if (selectedJobRef.current===value.id) {
+        selectedJobRef.current=null; primaryCategoryRef.current=''; initializedReview.current=null;
+        setSelectedJob(null); setSelectedIds([]); setNote(''); setPrimaryCategory('');
+        setRelatedCategories([]); setSelectedLabels([]); setReviewDirty(false);
+      }
+      applyOverview(data);
+      setMessage(collected ? '已删除分析记录，并同步移出错题库和统计。原始图片保留。' : value.status==='queued' ? '已取消等待并删除分析记录。原始图片保留。' : '已删除分析记录。原始图片保留。');
+    } catch(caught) { setError(caught instanceof Error ? caught.message : '删除分析记录失败'); }
+    finally { ++refreshRequest.current; deletingJob.current=null; setBusy(false); }
   }
   async function addCustomLabel(name=labelName, definition=labelDefinition) { setBusy(true); setError(''); try { const data = await send({action:'add-label',name,definition}); applyOverview(data); setSelectedLabels(prev => [...new Set([...prev,data.label.id])]); setLabelName(''); setLabelDefinition(''); setMessage(`已添加标签“${data.label.name}”。`); } catch(e) { setError(e instanceof Error ? e.message : '添加失败'); } finally { setBusy(false); } }
   async function editLabel(label:ErrorLabel) { const name = window.prompt('标签名称',label.name); if (name === null) return; const definition = window.prompt('标签说明',label.definition); if (definition === null) return; setBusy(true); try { const data = await send({action:'update-label',id:label.id,name,definition}); applyOverview(data); } catch(e) { setError(e instanceof Error ? e.message : '修改失败'); } finally { setBusy(false); } }
@@ -286,7 +331,26 @@ export default function Page() {
             </section></> : running ? <div className="empty"><div className="spinner" /><h3>{job?.message}</h3><p>正在检查题干、原始作答和订正痕迹。</p></div> : job?.status === 'failed' ? <div className="empty"><h3>这次分析没有完成</h3><p>{job.message}</p><button onClick={start}>重试分析</button></div> : <div className="empty"><div className="empty-symbol">∠</div><h3>从一道真实错题开始</h3><p>分析完成后，核对主分类和错因标签再收录。</p><div className="steps"><span>01 上传原图</span><span>02 模型分析</span><span>03 人工确认</span></div></div>}
         </section>
       </div>
-      <section className="history"><div className="section-heading"><h2>全部分析记录</h2><span>{jobs.length} 次分析</span></div>{!jobs.length ? <p className="muted">完成第一道题的分析后，记录会出现在这里。</p> : <div className="history-grid">{jobs.map(j => <button className={selectedJob === j.id ? 'history-item selected' : 'history-item'} key={j.id} onClick={() => openJob(j)}><strong>{j.result?.analysis.title || '题目分析'}</strong><span>{j.provider === 'qwen' ? '千问 API' : 'Codex'} · {j.model} · {effortNames[j.effort] || j.effort}</span><small>{new Date(j.createdAt).toLocaleString('zh-CN')} · {records.some(r => r.jobId === j.id) ? '已收录' : j.status === 'completed' ? '待确认' : j.status === 'failed' ? '未完成' : j.status === 'queued' ? '等待分析' : '分析中'}</small></button>)}</div>}</section>
+      <section className="history" aria-label="全部分析记录">
+        <div className="section-heading"><h2>全部分析记录</h2><span>{jobs.length} 次分析</span></div>
+        {!jobs.length ? <p className="muted">完成第一道题的分析后，记录会出现在这里。</p> : <>
+          <div className="history-grid">{historyJobs.map(j => {
+            const title=j.result?.analysis.title || '题目分析';
+            return <article className="history-entry" key={j.id}>
+              <button className={selectedJob===j.id ? 'history-item selected' : 'history-item'} disabled={busy} onClick={()=>openJob(j)}>
+                <strong>{title}</strong><span>{j.provider==='qwen' ? '千问 API' : 'Codex'} · {j.model} · {effortNames[j.effort] || j.effort}</span>
+                <small>{new Date(j.createdAt).toLocaleString('zh-CN')} · {records.some(r=>r.jobId===j.id) ? '已收录' : j.status==='completed' ? '待确认' : j.status==='failed' ? '未完成' : j.status==='queued' ? '等待分析' : '分析中'}</small>
+              </button>
+              <button className="history-delete" type="button" aria-label={`删除分析记录：${title}`} title={j.status==='running' ? '正在分析，完成后可删除' : j.status==='queued' ? '删除分析记录并取消等待' : '删除分析记录'} disabled={busy || j.status==='running'} onClick={()=>void deleteAnalysis(j)}><span aria-hidden="true">×</span></button>
+            </article>;
+          })}</div>
+          <nav className="history-pagination" aria-label="分析记录分页">
+            <button disabled={busy || historyWindow.page===1} onClick={()=>setHistoryPage(historyWindow.page-1)}>上一页</button>
+            <span aria-live="polite">第 {historyWindow.page} / {historyWindow.pageCount} 页 · 共 {jobs.length} 条记录（每页 {HISTORY_PAGE_SIZE} 条）</span>
+            <button disabled={busy || historyWindow.page===historyWindow.pageCount} onClick={()=>setHistoryPage(historyWindow.page+1)}>下一页</button>
+          </nav>
+        </>}
+      </section>
     </>}
     {tab === 'library' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">人工确认的数据</p><h1>错题库</h1><p>每张卡片代表一道完整大题，可返回原图永久校对题干、解答、错因及标签。</p></div><b>{records.length}</b></div>
       {!!records.length && <div className="library-toolbar"><a href="/api/export" target="_blank" rel="noopener noreferrer">导出全部 PDF</a><span>打开排版页后选择“保存为 PDF”</span></div>}

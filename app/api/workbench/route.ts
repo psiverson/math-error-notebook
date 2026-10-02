@@ -55,6 +55,12 @@ export async function POST(request: Request) {
       void runQueue();
       return Response.json({ job });
     }
+    if (body.action === 'delete-analysis') {
+      if (typeof body.jobId !== 'string') throw new Error('分析记录编号无效');
+      workbench.store.deleteJob(body.jobId);
+      runQueue();
+      return Response.json({ deletedJobId: body.jobId, jobs: workbench.store.effectiveJobs(), queue: analysisQueueStatus(), ...workbench.store.overview() });
+    }
     if (body.action === 'save-review') {
       if (typeof body.jobId !== 'string') throw new Error('分析记录编号无效');
       const job = workbench.store.saveReview(body.jobId, { analysis: body.analysis, version: body.version, expectedCount: body.expectedCount, manuallyVerified: body.manuallyVerified });

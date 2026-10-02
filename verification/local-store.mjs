@@ -50,7 +50,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, image_ids TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, result_json TEXT);
-      CREATE TABLE IF NOT EXISTS analysis_reviews (image_group TEXT PRIMARY KEY, source_job_id TEXT NOT NULL REFERENCES jobs(id), analysis_json TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>=1), expected_count INTEGER CHECK(expected_count BETWEEN 0 AND 30), manually_verified INTEGER NOT NULL CHECK(manually_verified IN (0,1)));
+      CREATE TABLE IF NOT EXISTS analysis_reviews (image_group TEXT PRIMARY KEY, source_job_id TEXT NOT NULL, analysis_json TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>=1), expected_count INTEGER CHECK(expected_count BETWEEN 0 AND 30), manually_verified INTEGER NOT NULL CHECK(manually_verified IN (0,1)));
       CREATE TABLE IF NOT EXISTS error_labels (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, definition TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS knowledge_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, definition TEXT NOT NULL, built_in INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL, name_key TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS confirmed_problems (job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, primary_category TEXT NOT NULL, confirmed_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -60,6 +60,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS batch_image_provenance (image_id TEXT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE, source_image_id TEXT NOT NULL REFERENCES images(id), crop_json TEXT NOT NULL);
     `);
     if(!this.db.prepare('PRAGMA table_info(jobs)').all().some(column=>column.name==='provider')) this.db.exec("ALTER TABLE jobs ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex'");
+    this.migrateReviewSourceReference();
     this.seedCategories();
     const seed = this.db.prepare('INSERT OR IGNORE INTO error_labels(id,name,definition,enabled,built_in,sort_order) VALUES(?,?,?,?,?,?)');
     if (!this.db.prepare("SELECT 1 FROM meta WHERE key='labels_seeded'").get()) {
@@ -113,6 +114,47 @@ export class LocalStore {
     imageIds = [...new Set(imageIds)]; imageIds.forEach(id => this.getImage(id));
     const job = { id: randomUUID(), provider, imageIds, model, effort, note, createdAt: new Date().toISOString(), status: 'queued', message: '等待分析', result: null };
     this.state.jobs.unshift(job); this.save(); return job;
+  }
+  migrateReviewSourceReference() {
+    const linked = this.db.prepare('PRAGMA foreign_key_list(analysis_reviews)').all().some(key => key.table === 'jobs' && key.from === 'source_job_id');
+    if (!linked) return;
+    const original = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='analysis_reviews'").get().sql;
+    const sourceConstraint = /\b(source_job_id\s+TEXT\s+NOT\s+NULL)\s+REFERENCES\s+jobs\s*\(\s*id\s*\)/i;
+    if (!sourceConstraint.test(original)) throw new Error('人工校对来源表的迁移格式不支持，原数据库已保留');
+    const migrated = original.replace(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"analysis_reviews"|`analysis_reviews`|\[analysis_reviews\]|analysis_reviews)/i, 'CREATE TABLE analysis_reviews_source_history_migration').replace(sourceConstraint, '$1');
+    const schemaObjects = this.db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='analysis_reviews' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type").all();
+    this.db.transaction(() => {
+      // The source ID is historical provenance, not ownership of a shared review.
+      // Copy the existing schema and every column, retaining extra fields/indexes.
+      this.db.exec(migrated);
+      this.db.exec('INSERT INTO analysis_reviews_source_history_migration SELECT * FROM analysis_reviews');
+      this.db.exec('DROP TABLE analysis_reviews');
+      this.db.exec('ALTER TABLE analysis_reviews_source_history_migration RENAME TO analysis_reviews');
+      for (const object of schemaObjects) this.db.exec(object.sql);
+    }).immediate();
+  }
+  deleteJob(jobId) {
+    if (typeof jobId !== 'string' || !idPattern.test(jobId)) throw new Error('分析记录编号无效');
+    const job = this.state.jobs.find(candidate => candidate.id === jobId);
+    if (!job) throw new Error('分析记录不存在');
+    if (job.status === 'running') throw new Error('这道题正在分析，请等待完成后再删除');
+    this.db.transaction(() => {
+      const stored = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(jobId);
+      if (!stored) throw new Error('分析记录不存在');
+      if (stored.status === 'running') throw new Error('这道题正在分析，请等待完成后再删除');
+      const updateBatch = this.db.prepare('UPDATE import_batches SET job_ids=?,message=?,updated_at=?,version=version+1 WHERE id=?');
+      const now = new Date().toISOString();
+      for (const batch of this.db.prepare('SELECT id,job_ids FROM import_batches').all()) {
+        const ids = JSON.parse(batch.job_ids);
+        if (!ids.includes(jobId)) continue;
+        const remaining = ids.filter(id => id !== jobId);
+        updateBatch.run(JSON.stringify(remaining), `保留 ${remaining.length} 道分析记录（已删除历史记录）`, now, batch.id);
+      }
+      // Cascades remove only this job's confirmation, labels and saved figures.
+      // Uploads, crop provenance, other jobs and shared reviews remain intact.
+      this.db.prepare('DELETE FROM jobs WHERE id=?').run(jobId);
+    }).immediate();
+    this.state.jobs.splice(this.state.jobs.findIndex(candidate => candidate.id === jobId), 1);
   }
   seedCategories() {
     const versionKey = `knowledge_categories_seeded:${KNOWLEDGE_CATEGORY_SEED_VERSION}`;
