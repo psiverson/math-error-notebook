@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CodexClient } from './codex-client.mjs';
+import { runCodexTurn } from './codex-turn.mjs';
 import { qwenJson } from './qwen.mjs';
 
 const string={type:'string'}, coordinate={type:'number',minimum:0,maximum:1};
@@ -33,17 +34,16 @@ export function mapDetectedCandidates(result,images) {
 }
 
 async function codexSegment({images,model,effort,note,onProgress}) {
-  const client=new CodexClient();let timer;
+  const client=new CodexClient();
   try{
     await client.initialize();const models=await client.models();const selected=models.find(item=>item.model===model);
     if(!selected?.supportedReasoningEfforts.some(item=>item.reasoningEffort===effort))throw new Error('当前 Codex 模型或思考深度不可用');
     onProgress('Codex 正在识别题目边界');
     const started=await client.request('thread/start',{model,cwd:path.resolve('verification'),ephemeral:true,approvalPolicy:'never',sandbox:'read-only',environments:[],baseInstructions:system,developerInstructions:'严格按照片阅读顺序切分，只定位，不解题。',config:{web_search:'disabled'}});
     const threadId=started.thread.id;
-    const completion=new Promise((resolve,reject)=>{let text='';timer=setTimeout(()=>reject(new Error('切题超过10分钟，可稍后重试')),600000);client.once('closed',reject);client.on('notification',message=>{if(message.params?.threadId!==threadId)return;if(message.method==='item/completed'&&message.params.item?.type==='agentMessage'&&(!message.params.item.phase||message.params.item.phase==='final_answer'))text=message.params.item.text;if(message.method==='turn/completed')message.params.turn.status==='completed'?resolve(text):reject(new Error(message.params.turn.error?.message||'切题未完成'));});});completion.catch(()=>{});
-    await client.request('turn/start',{threadId,model,effort,outputSchema:segmentationSchema,input:[{type:'text',text:prompt(note)},...images.map(image=>({type:'localImage',path:path.resolve(image.path),detail:'original'}))]});
-    let result;try{result=JSON.parse(await completion);}catch{throw new Error('切题结果不是有效 JSON，请重试');}return result;
-  }finally{clearTimeout(timer);client.close();}
+    const result=await runCodexTurn(client,{threadId,model,effort,outputSchema:segmentationSchema,input:[{type:'text',text:prompt(note)},...images.map(image=>({type:'localImage',path:path.resolve(image.path),detail:'original'}))]},{label:'切题',onProgress});
+    try{return JSON.parse(result.text);}catch{throw new Error('切题结果不是有效 JSON，请重试');}
+  }finally{client.close();}
 }
 
 export async function segmentQuestions({images,provider,model,effort,note='',onProgress=()=>{}}) {

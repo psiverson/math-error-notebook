@@ -4,6 +4,7 @@ import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import sharp from 'sharp';
 import path from 'node:path';
 import os from 'node:os';
+import {getEventListeners} from 'node:events';
 import {qwenJson,qwenImageContent,finalQwenText,saveQwenSettings,publicQwenSettings,qwenSettings,QWEN_BASE_URL,QWEN_LEGACY_URL} from './qwen.mjs';
 import {LocalStore} from './local-store.mjs';
 const schema={type:'object',properties:{answer:{type:'string'}},required:['answer'],additionalProperties:false};
@@ -57,4 +58,57 @@ test('existing jobs migrate to Codex, new Qwen channel survives a restart',()=>{
     store.db.close();store=new LocalStore(root);assert.equal(store.state.jobs.find(j=>j.id===job.id).provider,'qwen');
     assert.throws(()=>store.addJob({provider:'invalid',imageIds:[image.id],model:'x',effort:'high',note:''}),/通道/);
   }finally{store.db.close();rmSync(root,{recursive:true,force:true});}
+});
+
+const fakeImage=async()=>({type:'input_image',image_url:'data:image/jpeg;base64,AA=='});
+const isStopped=error=>error.name==='AbortError'&&error.message==='已停止本次请求'&&!error.cause;
+const flush=async()=>{for(let i=0;i<6;i++)await Promise.resolve();};
+
+test('pre-aborted Qwen skips image reads and HTTP without leaking cancellation reasons',async()=>{
+  const controller=new AbortController();controller.abort(new Error('private reason'));
+  let started=0;
+  await assert.rejects(qwenJson({...options,signal:controller.signal},{settings,imageContent:async()=>{started++;},fetch:async()=>{started++;}}),isStopped);
+  await assert.rejects(qwenImageContent('must-not-exist.jpg',{signal:controller.signal}),isStopped);
+  assert.equal(started,0);assert.equal(getEventListeners(controller.signal,'abort').length,0);
+});
+
+test('cancel during image preparation rejects promptly and never sends its late prepared image',async()=>{
+  const controller=new AbortController();let finishImage,fetches=0,imageSignal;
+  const pending=qwenJson({...options,signal:controller.signal},{settings,imageContent:(file,{signal})=>{imageSignal=signal;return new Promise(resolve=>{finishImage=resolve;});},fetch:async()=>{fetches++;}});
+  controller.abort('private reason');await assert.rejects(pending,isStopped);
+  assert.equal(imageSignal.aborted,true);assert.equal(fetches,0);assert.equal(getEventListeners(controller.signal,'abort').length,0);
+  finishImage(await fakeImage());await flush();assert.equal(fetches,0);
+});
+
+test('cancel aborts the actual fetch signal and handles its delayed rejection',async()=>{
+  const controller=new AbortController();let fetchSignal,rejectFetch;
+  let markStarted;const started=new Promise(resolve=>{markStarted=resolve;});
+  const pending=qwenJson({...options,signal:controller.signal},{settings,imageContent:fakeImage,fetch:(url,init)=>{fetchSignal=init.signal;markStarted();return new Promise((resolve,reject)=>{rejectFetch=reject;});}});
+  await started;assert.equal(fetchSignal.aborted,false);controller.abort(new Error('secret'));
+  await assert.rejects(pending,isStopped);assert.equal(fetchSignal.aborted,true);assert.equal(fetchSignal.reason.message,'已停止本次请求');
+  assert.equal(getEventListeners(controller.signal,'abort').length,0);
+  rejectFetch(new TypeError('late network failure'));await flush();
+});
+
+test('cancel while reading the response body wins over a late successful JSON body',async()=>{
+  const controller=new AbortController();let resolveBody,fetchSignal;
+  let markStarted;const started=new Promise(resolve=>{markStarted=resolve;});
+  const pending=qwenJson({...options,signal:controller.signal},{settings,imageContent:fakeImage,fetch:async(url,init)=>{fetchSignal=init.signal;return {ok:true,json:()=>new Promise(resolve=>{resolveBody=resolve;markStarted();})};}});
+  await started;assert.equal(typeof resolveBody,'function');controller.abort();
+  await assert.rejects(pending,isStopped);assert.equal(fetchSignal.aborted,true);resolveBody(output('{"answer":"late result"}'));await flush();
+  assert.equal(getEventListeners(controller.signal,'abort').length,0);
+});
+
+test('timeout keeps its own error category and aborts an unresponsive fetch',async()=>{
+  let fetchSignal;
+  await assert.rejects(qwenJson({...options,timeout:10},{settings,imageContent:fakeImage,fetch:(url,init)=>{fetchSignal=init.signal;return new Promise(()=>{});}}),error=>error.name!=='AbortError'&&error.message==='千问请求超时，请稍后重试');
+  assert.equal(fetchSignal.aborted,true);
+});
+
+test('successful Qwen calls clean abort hooks and cancellation timers',async()=>{
+  const controller=new AbortController();let fetchSignal;
+  const result=await qwenJson({...options,signal:controller.signal,timeout:20},{settings,imageContent:fakeImage,fetch:async(url,init)=>{fetchSignal=init.signal;return Response.json(output('{"answer":"done"}'));}});
+  assert.equal(result.data.answer,'done');assert.equal(getEventListeners(controller.signal,'abort').length,0);
+  controller.abort();assert.equal(fetchSignal.aborted,false);
+  await new Promise(resolve=>setTimeout(resolve,30));assert.equal(fetchSignal.aborted,false);
 });

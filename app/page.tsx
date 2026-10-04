@@ -5,6 +5,7 @@ import FigureEditor from './FigureEditor';
 import QwenSettings from './QwenSettings';
 import BatchImporter from './BatchImporter';
 import QueueStatus from './QueueStatus';
+import GradingWorkbench from './GradingWorkbench';
 import KnowledgeCategorySettings, { type CategoryMutation } from './KnowledgeCategorySettings';
 import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
@@ -15,7 +16,7 @@ import type { Upload, Model, Job, Analysis, KnowledgeCategory, ErrorLabel, Noteb
 
 const endpoint = '/api/workbench';
 const imageUrl = (id: string) => `${endpoint}?image=${encodeURIComponent(id)}`;
-type Tab = 'analyze' | 'batch' | 'library' | 'stats' | 'labels';
+type Tab = 'analyze' | 'batch' | 'grading' | 'library' | 'stats' | 'labels';
 async function api(url = endpoint, options?: RequestInit) {
   const response = await fetch(url, { cache: 'no-store', ...options }); const data = await response.json();
   if (!response.ok) throw new Error(data.error || '请求失败'); return data;
@@ -298,8 +299,9 @@ export default function Page() {
 
   return <main>
     <header className="topbar"><div className="brand"><span className="brand-icon">∑</span><div><strong>数学错题</strong><span>把每一次错误，变成下一次的进步</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" disabled={running} onClick={()=>void connect(providerRef.current,true)}>刷新连接</button></div></header>
-    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
-    <QueueStatus queue={queue}/>
+    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['grading','自动改作业'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
+    {tab !== 'grading' && <QueueStatus queue={queue}/>}
+    {tab === 'grading' && <GradingWorkbench provider={provider} model={model} effort={effort} models={models} ready={connectionReady} onProvider={changeProvider} onModel={changeModel} onEffort={changeEffort} onConfigure={()=>changeTab('analyze')} />}
     {tab === 'batch'&&<BatchImporter provider={provider} model={model} effort={effort} ready={connectionReady} onDirtyChange={setBatchDirty} onConfigure={()=>{setTab('analyze');window.scrollTo({top:100,behavior:'smooth'});}} onRefresh={refresh}/>}
     {tab === 'analyze' && <>
       <div className="intro"><div><p className="eyebrow">初中数学 / 整道大题</p><h1>看清错在哪里，再找到原因。</h1><p>模型先分析，你核对分类和标签后再收录。</p></div><span className="version">本地错题库</span></div>

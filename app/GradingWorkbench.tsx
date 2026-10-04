@@ -1,0 +1,179 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import katex from 'katex';
+import { effortNames, modelDisplayName } from '../lib/model-selection.mjs';
+import type { Model } from '../lib/types';
+import type { HomeworkImage, HomeworkJob, GradingQuestion } from '../lib/homework-types';
+import './grading.css';
+
+const endpoint = '/api/homework';
+const imageUrl = (id: string) => `${endpoint}?image=${encodeURIComponent(id)}`;
+async function request(options?: RequestInit) {
+  const response = await fetch(endpoint, { cache: 'no-store', ...options });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || '批改请求失败');
+  return data;
+}
+function MathText({ text }: { text: string }) {
+  return <div className="math-text">{text.split(/(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$)/g).map((part, index) =>
+    part.startsWith('\\(') || part.startsWith('\\[') || part.startsWith('$$')
+      ? <span key={index} dangerouslySetInnerHTML={{ __html: katex.renderToString(part.slice(2, -2), { throwOnError: false, trust: false, strict: 'ignore', displayMode: !part.startsWith('\\(') }) }} />
+      : <span key={index}>{part}</span>)}</div>;
+}
+function isUnanswered(question: GradingQuestion) { return question.submissionStatus === 'unanswered' || question.status === 'unanswered'; }
+function QuestionResult({ question, onLocate }: { question: GradingQuestion; onLocate: () => void }) {
+  if (isUnanswered(question)) return <article className="grading-question unanswered">
+    <header><h3>{question.questionLabel}</h3><span className="grading-status unanswered">未作答</span></header>
+    <p className="muted">未作答，已跳过答案和过程比对。</p>
+  </article>;
+  return <article className={`grading-question ${question.status}`}>
+    <header><h3>{question.questionLabel}</h3><span className={`grading-status ${question.status}`}>{question.statusLabel}</span>{!!question.studentRegions.length && <button onClick={onLocate}>定位作答</button>}</header>
+    <div className="grading-answer-pair"><div><small>孩子的答案</small><MathText text={question.studentAnswer || '未辨认到最终答案'} /></div><div><small>老师的答案</small><MathText text={question.teacherAnswer || '未辨认到最终答案'} /></div></div>
+    <div className="grading-evidence"><strong>答案核对</strong><MathText text={question.answerReason} /></div>
+    <div className="grading-evidence"><strong>方法核对</strong><MathText text={question.methodReason} /></div>
+    {question.processWarning && <p className="alert">{question.answerComparison === 'correct' ? '答案正确，但过程有错误。' : '解题过程存在错误。'}请核对上方方法说明。</p>}
+    {question.correction && <div className="grading-correction"><strong>订正建议</strong><MathText text={question.correction} /></div>}
+    {!!question.uncertainReadings.length && <div className="grading-uncertain"><strong>需要核对</strong>{question.uncertainReadings.map((text, i) => <MathText key={i} text={text} />)}</div>}
+    <details><summary>两种解题方法</summary><div className="grading-answer-pair"><div><small>孩子的方法</small><MathText text={question.studentMethod} /></div><div><small>老师的方法</small><MathText text={question.teacherMethod} /></div></div></details>
+  </article>;
+}
+
+type Props = { provider: 'codex' | 'qwen'; model: string; effort: string; models: Model[]; ready: boolean;
+  onProvider: (value: 'codex' | 'qwen') => void; onModel: (value: string) => void; onEffort: (value: string) => void; onConfigure: () => void };
+export default function GradingWorkbench({ provider, model, effort, models, ready, onProvider, onModel, onEffort, onConfigure }: Props) {
+  const [images, setImages] = useState<HomeworkImage[]>([]), [jobs, setJobs] = useState<HomeworkJob[]>([]);
+  const [studentId, setStudentId] = useState(''), [teacherIds, setTeacherIds] = useState<string[]>([]), [teacherPage, setTeacherPage] = useState(0);
+  const [selectedJobId, setSelectedJobId] = useState(''), [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [filter, setFilter] = useState('all');
+  const [stopping, setStopping] = useState(false);
+  const [showMarks, setShowMarks] = useState(true), [zoom, setZoom] = useState(100), [modalImage, setModalImage] = useState<string | null>(null);
+  const [focusedQuestion, setFocusedQuestion] = useState('');
+  const loaded = useRef(false), selectedRef = useRef(''), inputs = useRef<{ student: HTMLInputElement | null; teacher: HTMLInputElement | null }>({ student: null, teacher: null });
+  const stoppingRef = useRef(false), refreshVersion = useRef(0);
+  const dialog = useRef<HTMLDialogElement>(null), studentViewer = useRef<HTMLDivElement>(null);
+  const job = jobs.find(item => item.id === selectedJobId), result = job?.result?.grading;
+  const running = Boolean(job && ['queued', 'running'].includes(job.status));
+  const locked = busy || running || stopping;
+  const selectedModel = models.find(item => item.model === model);
+  function openJob(item: HomeworkJob) {
+    selectedRef.current = item.id; setSelectedJobId(item.id); setStudentId(item.studentImageId); setTeacherIds(item.teacherImageIds); setTeacherPage(0); setNote(item.note); setFilter('all'); setFocusedQuestion('');
+  }
+  async function refresh() {
+    const version = ++refreshVersion.current;
+    const data = await request();
+    if (version !== refreshVersion.current) return;
+    setImages(data.images); setJobs(data.jobs);
+    if (!loaded.current) {
+      loaded.current = true;
+      if (data.jobs.length) openJob(data.jobs[0]);
+      else {
+        try {
+          const draft = JSON.parse(localStorage.getItem('math-homework-draft') || '{}');
+          if (data.images.some((item: HomeworkImage) => item.id === draft.studentId && item.role === 'student')) setStudentId(draft.studentId);
+          if (Array.isArray(draft.teacherIds)) setTeacherIds(draft.teacherIds.filter((id: string) => data.images.some((item: HomeworkImage) => item.id === id && item.role === 'teacher')).slice(0, 5));
+          if (typeof draft.note === 'string') setNote(draft.note);
+        } catch {}
+      }
+    }
+  }
+  useEffect(() => { void refresh().catch(e => setError(e.message)); const timer = setInterval(() => void refresh().catch(e => setError(e.message)), 2000); return () => clearInterval(timer); }, []);
+  useEffect(() => { if (loaded.current && !selectedJobId) try { localStorage.setItem('math-homework-draft', JSON.stringify({ studentId, teacherIds, note })); } catch {} }, [studentId, teacherIds, note, selectedJobId]);
+  useEffect(() => { if (modalImage) dialog.current?.showModal(); }, [modalImage]);
+  function clearResult() { selectedRef.current = ''; setSelectedJobId(''); setFocusedQuestion(''); setFilter('all'); }
+  async function upload(role: 'student' | 'teacher', files: File[]) {
+    if (locked || !files.length) return;
+    if (files.length > (role === 'student' ? 1 : 5)) { setError(role === 'student' ? '作业请选择一张图片' : '教师答案最多5张图片'); return; }
+    setBusy(true); setError('');
+    try {
+      const form = new FormData(); form.append('role', role); files.forEach(file => form.append('images', file));
+      const data = await request({ method: 'POST', body: form });
+      setImages(old => [...data.images, ...old]); clearResult();
+      if (role === 'student') setStudentId(data.images[0].id);
+      else { setTeacherIds(data.images.map((image: HomeworkImage) => image.id)); setTeacherPage(0); }
+    } catch (e) { setError(e instanceof Error ? e.message : '图片上传失败'); } finally { setBusy(false); }
+  }
+  async function start() {
+    if (locked) return;
+    setBusy(true); setError('');
+    try {
+      const data = await request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'grade', studentImageId: studentId, teacherImageIds: teacherIds, provider, model, effort, note }) });
+      setJobs(old => [data.job, ...old]); openJob(data.job);
+    } catch (e) { setError(e instanceof Error ? e.message : '批改提交失败'); } finally { setBusy(false); }
+  }
+  async function stop() {
+    if (!job || !running || busy || stoppingRef.current) return;
+    const jobId = job.id;
+    stoppingRef.current = true; setStopping(true); setError('');
+    ++refreshVersion.current;
+    try {
+      const data = await request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'cancel', jobId }) });
+      // Discard a poll started before cancellation completed. A late result must
+      // not replace the authoritative response and lock the image inputs again.
+      ++refreshVersion.current;
+      setJobs(old => old.map(item => item.id === jobId ? data.job : item));
+    } catch (e) { setError(e instanceof Error ? e.message : '停止批改失败，请重试'); }
+    finally { stoppingRef.current = false; setStopping(false); }
+  }
+  function exportReport() {
+    if (!job?.result) return;
+    const lines = [job.result.grading.title, `模型：${job.result.model}`, `时间：${new Date(job.result.analyzedAt).toLocaleString('zh-CN')}`, ...job.result.grading.questions.flatMap(q => isUnanswered(q) ? [`\n${q.questionLabel}：未作答`, '未作答，已跳过答案和过程比对。'] : [`\n${q.questionLabel}：${q.statusLabel}`, `孩子答案：${q.studentAnswer}`, `教师答案：${q.teacherAnswer}`, `答案核对：${q.answerReason}`, `方法核对：${q.methodReason}`, ...(q.processWarning ? ['过程提醒：解题过程存在错误'] : []), `订正：${q.correction}`, ...q.uncertainReadings.map(text => `待核对：${text}`)]), ...job.result.grading.uncertainReadings.map(text => `全页待核对：${text}`)];
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a'); link.href = url; link.download = '作业批改结果.txt'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function locate(question: GradingQuestion) {
+    setFocusedQuestion(question.questionLabel); setShowMarks(true);
+    const region = question.studentRegions[0];
+    studentViewer.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (region && studentViewer.current) {
+      const image = studentViewer.current.querySelector('img');
+      studentViewer.current.scrollTop = Math.max(0, (image?.clientHeight || 0) * region.y - 60);
+    }
+  }
+  const questions = result?.questions.filter(q => filter === 'all' || filter === 'unanswered' && isUnanswered(q) || !isUnanswered(q) && (filter === 'incorrect' && q.status.startsWith('incorrect_') || filter === 'different' && q.methodComparison === 'different' || filter === 'review' && q.status === 'needs_review')) || [];
+  const markers = showMarks ? result?.questions.filter(q => !isUnanswered(q) && (!focusedQuestion || q.questionLabel === focusedQuestion)) || [] : [];
+  function imageColumn(role: 'student' | 'teacher') {
+    const ids = role === 'student' ? (studentId ? [studentId] : []) : teacherIds;
+    const id = role === 'student' ? ids[0] : ids[teacherPage];
+    const image = images.find(item => item.id === id);
+    return <section className={`grading-source ${role}`} aria-label={role === 'student' ? '手写作业' : '老师答案'}>
+      <header><h2>{role === 'student' ? '手写作业' : '老师答案'}</h2><div>{ids.length > 1 && <select aria-label="教师答案页码" value={teacherPage} onChange={e => setTeacherPage(Number(e.target.value))}>{ids.map((_, i) => <option key={i} value={i}>第 {i + 1} 页 / {ids.length}</option>)}</select>}{id && <button title="查看完整原图" onClick={() => setModalImage(id)}>查看原图</button>}<button disabled={locked} onClick={() => inputs.current[role]?.click()}>{id ? '更换图片' : '上传图片'}</button></div></header>
+      <input hidden ref={node => { inputs.current[role] = node; }} type="file" accept="image/jpeg,image/png,image/webp" multiple={role === 'teacher'} aria-label={role === 'student' ? '上传手写作业' : '上传老师答案'} onChange={e => { void upload(role, Array.from(e.target.files || [])); e.target.value = ''; }} />
+      <div className={`grading-image-viewport ${id ? '' : 'vacant'}`} ref={role === 'student' ? studentViewer : undefined} tabIndex={0}
+        onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void upload(role, Array.from(e.dataTransfer.files)); }}
+        onPaste={e => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); void upload(role, files); } }}>
+        {id ? <div className="grading-image-sheet" style={{ width: `${zoom}%` }}><img src={imageUrl(id)} alt={role === 'student' ? '孩子手写作业原图' : '老师答案原图'} />{role === 'student' && markers.flatMap(q => q.studentRegions.map((region, i) => <div key={`${q.questionLabel}-${i}`} className={`grading-mark ${q.status}`} style={{ left: `${region.x * 100}%`, top: `${region.y * 100}%`, width: `${region.w * 100}%`, height: `${region.h * 100}%` }} title={`${q.questionLabel}：${q.statusLabel}`}><span>{q.questionLabel} · {q.statusLabel}</span></div>))}</div>
+          : <button className="grading-upload" disabled={locked} onClick={() => inputs.current[role]?.click()}><span className="grading-upload-symbol" aria-hidden="true">＋</span>{role === 'student' ? '选择手写作业' : '选择老师答案'}</button>}
+      </div>
+      <p className="grading-source-name" title={image?.name}>{image?.name || '尚未上传'}</p>
+    </section>;
+  }
+  return <section className="grading-workbench">
+    <div className="grading-heading"><h1>自动改作业</h1><button onClick={onConfigure} disabled={locked}>模型设置</button></div>
+    <p className="muted">只核对已作答小问的答案和过程；未作答的小问跳过比对，不计入错误或待核对。</p>
+    <div className="grading-controls">
+      <label>批改通道<select value={provider} disabled={locked} onChange={e => onProvider(e.target.value as 'codex' | 'qwen')}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API</option></select></label>
+      <label>模型<select value={model} disabled={locked || !models.length} onChange={e => onModel(e.target.value)}>{!models.length && <option value="">正在读取模型</option>}{models.map(item => <option key={item.model} value={item.model}>{modelDisplayName(item)}</option>)}</select></label>
+      <label>思考深度<select value={effort} disabled={locked || !models.length} onChange={e => onEffort(e.target.value)}>{selectedModel?.supportedReasoningEfforts.map(item => <option key={item.reasoningEffort} value={item.reasoningEffort}>{effortNames[item.reasoningEffort] || item.reasoningEffort}</option>)}</select></label>
+      <div className="grading-actions">
+        <button className="primary grading-start" onClick={() => void start()} disabled={locked || !ready || !model || !studentId || !teacherIds.length}>{busy ? '正在提交' : stopping ? '正在停止' : running ? '正在批改' : job?.result ? '重新批改' : '开始批改'}</button>
+        {running && <button className="grading-stop" onClick={() => void stop()} disabled={busy || stopping} title="停止当前批改，可更换答案后重新开始">{stopping ? '正在停止…' : '停止批改'}</button>}
+      </div>
+    </div>
+    <div className="grading-view-controls"><label><input type="checkbox" checked={showMarks} onChange={e => { setShowMarks(e.target.checked); setFocusedQuestion(''); }} />作答标注</label><label>缩放<input type="range" min="100" max="250" step="10" value={zoom} onChange={e => setZoom(Number(e.target.value))} /><output>{zoom}%</output></label>{focusedQuestion && <button onClick={() => setFocusedQuestion('')}>全部标注</button>}</div>
+    <div className="grading-image-pair">{imageColumn('student')}{imageColumn('teacher')}</div>
+    <label className="grading-note">补充说明<textarea rows={2} maxLength={3000} value={note} disabled={locked} onChange={e => { clearResult(); setNote(e.target.value); }} placeholder="例如：只批改第24题，划掉的是草稿" /></label>
+    {error && <p className="alert" role="alert">{error}</p>}
+    {job && ['queued', 'running', 'failed', 'cancelled'].includes(job.status) && <p className={job.status === 'failed' ? 'alert' : 'notice'} role="status">{job.message}</p>}
+    {result && <section className="grading-results" aria-label="批改结果">
+      <header><div><h2>{result.title}</h2><p>{job?.result?.model} · {new Date(job?.result?.analyzedAt || '').toLocaleString('zh-CN')}</p></div><div><button onClick={exportReport}>导出结果</button><button onClick={() => window.print()}>打印结果</button></div></header>
+      <div className="grading-counts"><div><span>小问</span><strong>{result.summary.total}</strong></div><div className="correct"><span>正确</span><strong>{result.summary.correct}</strong></div><div className="incorrect"><span>错误</span><strong>{result.summary.incorrect}</strong></div><div className="different"><span>方法不同</span><strong>{result.summary.differentMethod}</strong></div><div className="review"><span>待核对</span><strong>{result.summary.needsReview}</strong></div><div className="unanswered"><span>未作答</span><strong>{result.summary.unanswered ?? result.questions.filter(isUnanswered).length}</strong></div></div>
+      {result.questions.some(q => !q.submissionStatus) && <p className="notice">这是旧版批改结果。重新批改后，会跳过未作答的小问。</p>}
+      {(!result.pairMatches || result.pairNote) && <p className={result.pairMatches ? 'notice' : 'alert'}>{result.pairNote || '作业与老师答案不匹配，请重新选择'}</p>}
+      {!!result.uncertainReadings.length && <div className="grading-uncertain">{result.uncertainReadings.map((text, i) => <MathText key={i} text={text} />)}</div>}
+      <div className="grading-filters" role="group" aria-label="筛选批改结果">{[['all', '全部'], ['incorrect', '错误'], ['different', '方法不同'], ['review', '待核对'], ['unanswered', '未作答']].map(([value, label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
+      <div className="grading-question-list">{questions.map(question => <QuestionResult key={question.questionLabel} question={question} onLocate={() => locate(question)} />)}{!questions.length && <p className="muted">没有符合筛选条件的小问。</p>}</div>
+    </section>}
+    {!!jobs.length && <section className="grading-history"><h2>批改记录</h2><div>{jobs.map(item => <button className={selectedJobId === item.id ? 'selected' : ''} key={item.id} disabled={busy || stopping} onClick={() => openJob(item)}><strong>{item.result?.grading.title || '作业批改'}</strong><span>{item.status === 'completed' ? `${item.result?.grading.summary.correct}正确 · ${item.result?.grading.summary.incorrect}错误 · ${item.result?.grading.summary.needsReview}待核对` : item.message}</span><small>{new Date(item.createdAt).toLocaleString('zh-CN')}</small></button>)}</div></section>}
+    <dialog ref={dialog} className="image-dialog" onClose={() => setModalImage(null)}><div><strong>完整原图</strong><button aria-label="关闭原图" title="关闭" onClick={() => dialog.current?.close()}>×</button></div>{modalImage && <img src={imageUrl(modalImage)} alt="作业或老师答案完整原图" />}</dialog>
+  </section>;
+}

@@ -70,17 +70,19 @@ test('Codex and Qwen use identical current labels and custom categories with one
     writeFileSync(runtime, `import { createInterface } from 'node:readline';
 import { appendFileSync } from 'node:fs';
 const output = message => process.stdout.write(JSON.stringify(message) + '\\n');
+const httpId = process.argv.find(arg => arg.startsWith('model_provider='))?.split('=')[1].replaceAll('"', '');
 for await (const line of createInterface({ input: process.stdin })) {
   const request = JSON.parse(line);
   appendFileSync(${JSON.stringify(log)}, JSON.stringify(request) + '\\n');
   if (!request.id) continue;
   if (request.method === 'initialize') output({id: request.id, result: {}});
+  if (request.method === 'config/read') output({id:request.id,result:{config:{model_provider:httpId ?? null,model_providers:httpId ? {[httpId]:{supports_websockets:false}} : {}}}});
   if (request.method === 'model/list') output({id: request.id, result: {data: [{model:'fake-model',supportedReasoningEfforts:[{reasoningEffort:'high'}]}],nextCursor:null}});
   if (request.method === 'thread/start') output({id: request.id, result: {thread:{id:'fake-thread'},model:'fake-model'}});
   if (request.method === 'turn/start') {
     output({id: request.id,result:{turn:{id:'fake-turn'}}});
-    output({method:'item/completed',params:{threadId:'fake-thread',item:{type:'agentMessage',phase:'final_answer',text:${JSON.stringify(JSON.stringify(fixture))}}}});
-    output({method:'turn/completed',params:{threadId:'fake-thread',turn:{status:'completed'}}});
+    output({method:'item/completed',params:{threadId:'fake-thread',turnId:'fake-turn',item:{type:'agentMessage',phase:'final_answer',text:${JSON.stringify(JSON.stringify(fixture))}}}});
+    output({method:'turn/completed',params:{threadId:'fake-thread',turn:{id:'fake-turn',status:'completed'}}});
   }
 }`);
     process.env.CODEX_BINARY = runtime;
@@ -89,6 +91,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     const requests = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     const turns = requests.filter(request => request.method === 'turn/start');
     assert.equal(turns.length, 1);
+    assert.equal(requests.filter(request => request.method === 'config/read').length, 2);
+    assert.equal(codex.turnId, 'fake-turn');
     assert.equal(codex.analysis.subquestionReadingUncertain, false);
     assert.equal(turns[0].params.input.filter(item => item.type === 'localImage').length, 1);
     globalThis.fetch = async (_url, init) => {
@@ -111,7 +115,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } finally {
     globalThis.fetch = previousFetch; process.chdir(previousCwd);
     if (previousBinary === undefined) delete process.env.CODEX_BINARY; else process.env.CODEX_BINARY = previousBinary;
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 25 });
   }
 });
 

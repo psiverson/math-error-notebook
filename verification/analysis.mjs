@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { CodexClient } from './codex-client.mjs';
+import { runCodexTurn } from './codex-turn.mjs';
 import { knowledgeCategories } from './local-store.mjs';
 import { qwenJson, validateOutput } from './qwen.mjs';
 
@@ -65,7 +66,6 @@ export async function analyze({ images, note = '', existingLabels, existingCateg
   }
   if(provider!=='codex')throw new Error('分析通道无效');
   const client = new CodexClient();
-  let timer;
   try {
     await client.initialize();
     const models = await client.models();
@@ -80,40 +80,17 @@ export async function analyze({ images, note = '', existingLabels, existingCateg
       config: { web_search: 'disabled' },
     });
     const threadId = started.thread.id;
-    const completion = new Promise((resolve, reject) => {
-      let finalText = '';
-      let usage;
-      timer = setTimeout(() => reject(new Error('分析超过10分钟，已停止本次连接，可重试')), 600000);
-      client.once('closed', reject);
-      client.on('notification', message => {
-        if (message.params?.threadId !== threadId) return;
-        if (message.method === 'thread/tokenUsage/updated') usage = message.params.tokenUsage;
-        if (message.method === 'item/completed' && message.params.item?.type === 'agentMessage') {
-          const item = message.params.item;
-          if (!item.phase || item.phase === 'final_answer') finalText = item.text;
-        }
-        if (message.method === 'turn/completed') {
-          if (message.params.turn.status !== 'completed') reject(new Error(message.params.turn.error?.message || '分析未完成'));
-          else resolve({ text: finalText, usage });
-        }
-      });
-    });
-    // Attach immediately so a failure before turn/start resolves cannot become unhandled.
-    completion.catch(() => {});
-    const turn = await client.request('turn/start', {
+    const result = await runCodexTurn(client, {
       threadId, model, effort, outputSchema: schema,
       input: [
         { type: 'text', text: prompt },
         ...images.map(p => ({ type: 'localImage', path: path.resolve(p), detail: 'original' })),
       ],
-    });
-    onProgress('模型正在分析');
-    const result = await completion;
+    }, { label: '分析', onProgress });
     const data = validateOutput(JSON.parse(result.text), schema);
     if (!data.title || !Array.isArray(data.errors) || !Array.isArray(data.knowledgePoints)) throw new Error('模型结果格式不完整');
-    return { provider:/** @type {const} */ ('codex'), model: started.model, requestedModel: model, effort, analyzedAt: new Date().toISOString(), turnId: turn.turn.id, usage: result.usage, analysis: data };
+    return { provider:/** @type {const} */ ('codex'), model: started.model, requestedModel: model, effort, analyzedAt: new Date().toISOString(), turnId: result.turnId, usage: result.usage, analysis: data };
   } finally {
-    clearTimeout(timer);
     client.close();
   }
 }
