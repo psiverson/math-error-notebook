@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import type { Job } from '../lib/types';
+import { providerDisplayName } from '../lib/provider-display';
 type Crop={x:number;y:number;w:number;h:number};
 type Figure={kind:'crop'|'redraw';imageId:string;crop:Crop;elements?:unknown[]};
 type Draft={elements:unknown[];notes:string;preview:string;imageId:string;crop:Crop};
@@ -38,7 +39,7 @@ export default function FigureEditor({job,onBusyChange}:{job:Job;onBusyChange:(b
     {!!figures.length&&<div className="figure-previews">{figures.map((f,i)=><div key={i}><img src={previews[i]} alt={`已保存配图 ${i+1}`} /><span>{f.kind==='crop'?'原图裁剪':'已确认重绘'}</span><button type="button" disabled={busy} onClick={()=>save(figures.filter((_,n)=>n!==i))}>移除配图 {i+1}</button></div>)}</div>}
     {opened&&<>
       <p>在原图上拖动框选图形，保留点名、尺寸和原题给定线条。裁剪会保留选区内全部笔迹；若手写辅助线与原图重叠，可尝试重绘。</p>
-      <p>重绘沿用本题分析通道：{job.provider==='qwen'?'千问 API':'Codex'} · {job.model}。</p>
+      <p>重绘沿用本题分析通道：{providerDisplayName(job.provider)} · {job.model}。</p>
       <label>选择原图<select disabled={busy} value={imageId} onChange={e=>{setImageId(e.target.value);setCrop(initial);setDraft(null);}}>{job.imageIds.map((id,i)=><option key={id} value={id}>原图 {i+1}</option>)}</select></label>
       <div className="crop-surface" onPointerDown={e=>{if(busy)return;e.currentTarget.setPointerCapture(e.pointerId);start.current=point(e);}} onPointerMove={e=>{if(!start.current||busy)return;const p=point(e),s=start.current;setCrop({x:Math.min(s.x,p.x),y:Math.min(s.y,p.y),w:Math.max(.005,Math.abs(s.x-p.x)),h:Math.max(.005,Math.abs(s.y-p.y))});}} onPointerUp={()=>{start.current=null;}} onPointerCancel={()=>{start.current=null;}}>
         <img draggable={false} src={`/api/workbench?image=${imageId}`} alt="框选配图的原始照片"/><div className="crop-box" style={{left:`${crop.x*100}%`,top:`${crop.y*100}%`,width:`${crop.w*100}%`,height:`${crop.h*100}%`}}/>

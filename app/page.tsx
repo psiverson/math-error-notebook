@@ -3,20 +3,31 @@ import { useEffect, useRef, useState } from 'react';
 import katex from 'katex';
 import FigureEditor from './FigureEditor';
 import QwenSettings from './QwenSettings';
+import MiniMaxSettings from './MiniMaxSettings';
 import BatchImporter from './BatchImporter';
 import QueueStatus from './QueueStatus';
 import GradingWorkbench from './GradingWorkbench';
+import AnswerLibrary from './AnswerLibrary';
 import KnowledgeCategorySettings, { type CategoryMutation } from './KnowledgeCategorySettings';
 import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 import { knowledgeTags, matchesKnowledge } from '../lib/knowledge-tags.mjs';
-import { effortNames, modelDisplayName, selectModelSettings } from '../lib/model-selection.mjs';
+import { modelDisplayName, selectModelSettings } from '../lib/model-selection.mjs';
+import { providerDisplayName, providerEffortName } from '../lib/provider-display';
 import { HISTORY_PAGE_SIZE, historyPageWindow } from '../lib/history-pagination.mjs';
-import type { Upload, Model, Job, Analysis, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics, QueueState } from '../lib/types';
+import type { Upload, Model, Job, Analysis, AnalysisResult, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics, QueueState, Provider } from '../lib/types';
 
 const endpoint = '/api/workbench';
 const imageUrl = (id: string) => `${endpoint}?image=${encodeURIComponent(id)}`;
-type Tab = 'analyze' | 'batch' | 'grading' | 'library' | 'stats' | 'labels';
+type Tab = 'analyze' | 'batch' | 'grading' | 'answers' | 'library' | 'stats' | 'labels';
+function providerModelChoice(models: Model[], saved: unknown, provider: Provider) {
+  const requested = saved && typeof saved === 'object' && 'model' in saved ? saved.model : '';
+  if (provider === 'minimax' && !models.some(item => item.model === requested)) {
+    const preferred = models.find(item => item.isDefault) || models[0];
+    return selectModelSettings(models, preferred ? { model: preferred.model, effort: preferred.defaultReasoningEffort } : null);
+  }
+  return selectModelSettings(models, saved);
+}
 async function api(url = endpoint, options?: RequestInit) {
   const response = await fetch(url, { cache: 'no-store', ...options }); const data = await response.json();
   if (!response.ok) throw new Error(data.error || '请求失败'); return data;
@@ -24,11 +35,16 @@ async function api(url = endpoint, options?: RequestInit) {
 const send = (body: object) => api(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 function MathText({ text = '' }: { text?: string }) {
-  const parts = text.split(/(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$)/g);
+  const parts = text.split(/(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g);
   return <div className="math-text">{parts.map((part, i) => {
-    if (part.startsWith('\\(') || part.startsWith('\\[') || part.startsWith('$$')) return <span key={i} dangerouslySetInnerHTML={{ __html: katex.renderToString(part.slice(2, -2), { throwOnError: false, trust: false, strict: 'ignore', displayMode: !part.startsWith('\\(') }) }} />;
+    if (part.startsWith('\\(') || part.startsWith('\\[') || part.startsWith('$')) { const delimiter = part.startsWith('$') && !part.startsWith('$$') ? 1 : 2; return <span key={i} dangerouslySetInnerHTML={{ __html: katex.renderToString(part.slice(delimiter, -delimiter), { throwOnError: false, trust: false, strict: 'ignore', displayMode: part.startsWith('\\[') || part.startsWith('$$') }) }} />; }
     return <span key={i}>{part}</span>;
   })}</div>;
+}
+function AnalysisReferences({ result }: { result:AnalysisResult }) {
+  if (!result.referenceResolution) return null;
+  const answer = result.teacherAnswers?.find(item=>item.id===result.analysis.referenceProblemId);
+  return <aside className="notice analysis-reference" aria-label="原始分析参考"><strong>{answer ? '原始分析参考 · 库内已核对答案' : '原始分析参考 · AI独立核验'}</strong><p>{answer ? `${answer.title} · ${answer.source} · 版本 ${answer.version}` : '本次未使用可靠匹配的库内答案，模型依据原题独立核验数学。'}</p>{answer && <details><summary>查看本次保存的教师参考答案</summary>{answer.subquestions.map(part=><div key={part.id}><strong>{part.label || '整题'}</strong><MathText text={part.answer} /><MathText text={part.solution} /></div>)}{answer.sharedSolution && <MathText text={answer.sharedSolution} />}</details>}</aside>;
 }
 function AnalysisView({ data, tags, onAdoptLabel }: { data: Analysis; tags: string[]; onAdoptLabel: (name:string, definition:string) => void }) {
   const warning = data.commonMistakeWarning || data.errors.map(error => error.advice).filter(Boolean).join('；') || '先核对题目条件与关键公式，再检查每一步是否覆盖全部情况。';
@@ -63,8 +79,8 @@ export default function Page() {
   const [tab, setTab] = useState<Tab>('analyze');
   const [models, setModels] = useState<Model[]>([]), [model, setModel] = useState(''), [effort, setEffort] = useState('high');
   const [connection, setConnection] = useState('正在连接 Codex');
-  const [provider,setProvider]=useState<'codex'|'qwen'>('codex'),[connectionReady,setConnectionReady]=useState(false);
-  const providerRef=useRef<'codex'|'qwen'>('codex'),connectionRequest=useRef(0);
+  const [provider,setProvider]=useState<Provider>('codex'),[connectionReady,setConnectionReady]=useState(false);
+  const providerRef=useRef<Provider>('codex'),connectionRequest=useRef(0);
   const [images, setImages] = useState<Upload[]>([]), [selectedIds, setSelectedIds] = useState<string[]>([]), [jobs, setJobs] = useState<Job[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
   const refreshRequest = useRef(0), deletingJob = useRef<string | null>(null);
@@ -76,6 +92,7 @@ export default function Page() {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const [reviewDirty, setReviewDirty] = useState(false);
   const [batchDirty, setBatchDirty] = useState(false);
+  const [answerDirty, setAnswerDirty] = useState(false);
   const [zoom, setZoom] = useState<Upload | null>(null), [labelName, setLabelName] = useState(''), [labelDefinition, setLabelDefinition] = useState('');
   const [mergeSource, setMergeSource] = useState(''), [mergeTarget, setMergeTarget] = useState('');
   const [draftReady, setDraftReady] = useState(false);
@@ -112,8 +129,9 @@ export default function Page() {
   }
   function changeTab(value:Tab) {
     if (tab === value) return;
+    if (answerDirty && !window.confirm('答案校对尚未保存，或文件仍在上传。离开会放弃尚未保存的修改，确定继续吗？')) return;
     if (batchDirty && !window.confirm('切题草稿尚未保存。离开会放弃这些修改；如需保留，请取消后点击“保存切题草稿”。')) return;
-    if (leaveReview()) { setBatchDirty(false); setTab(value); }
+    if (leaveReview()) { setBatchDirty(false); setAnswerDirty(false); setTab(value); }
   }
   useEffect(() => {
     if (!reviewDirty) return;
@@ -152,26 +170,26 @@ export default function Page() {
     }
     return data;
   }
-  function rememberChoice(target:'codex'|'qwen', choice:{model:string;effort:string}) {
+  function rememberChoice(target:Provider, choice:{model:string;effort:string}) {
     try { localStorage.setItem(`math-model-choice-${target}`, JSON.stringify(choice)); } catch {}
   }
   async function connect(target=providerRef.current, force=false) {
     const request=++connectionRequest.current;
-    setConnection(target==='qwen'?'正在读取千问配置':'正在连接 Codex');setConnectionReady(false);setModels([]);setModel('');
+    setConnection(target==='codex'?'正在连接 Codex':`正在读取${providerDisplayName(target)}配置`);setConnectionReady(false);setModels([]);setModel('');
     setError('');
     try {
       const data = await api(`${endpoint}?connection=1&provider=${target}${force?'&refresh=1':''}`);
       if(request!==connectionRequest.current||target!==providerRef.current)return;
       let saved:unknown;
       try { saved=JSON.parse(localStorage.getItem(`math-model-choice-${target}`)||'null'); } catch {}
-      const choice=selectModelSettings(data.models,saved);
+      const choice=providerModelChoice(data.models,saved,target);
       setModels(data.models);setModel(choice.model);setEffort(choice.effort);
       if(choice.model)rememberChoice(target,choice);
-      setConnectionReady(data.authenticated);setConnection(target==='qwen'?(data.authenticated?'千问 API 已配置':'千问 API 未配置'):(data.authenticated ? 'Codex 已连接' : '请先在本机 Codex 中登录'));
+      setConnectionReady(data.authenticated);setConnection(target==='codex'?(data.authenticated ? 'Codex 已连接' : '请先在本机 Codex 中登录'):target==='minimax'&&!data.authenticated&&data.message?data.message:`${providerDisplayName(target)}${data.authenticated?'已配置':'未配置'}`);
     }
-    catch (e) {if(request!==connectionRequest.current||target!==providerRef.current)return; setConnection(target==='qwen'?'千问配置读取失败':'Codex 连接失败'); setError(e instanceof Error ? e.message : '连接失败'); }
+    catch (e) {if(request!==connectionRequest.current||target!==providerRef.current)return; setConnection(target==='codex'?'Codex 连接失败':`${providerDisplayName(target)}配置读取失败`); setError(e instanceof Error ? e.message : '连接失败'); }
   }
-  function changeProvider(target:'codex'|'qwen'){providerRef.current=target;setProvider(target);setError('');try{localStorage.setItem('math-model-provider',target);}catch{}void connect(target);}
+  function changeProvider(target:Provider){providerRef.current=target;setProvider(target);setError('');try{localStorage.setItem('math-model-provider',target);}catch{}void connect(target);}
   useEffect(() => { void refresh().then(data => {
     try {
       const saved = JSON.parse(localStorage.getItem('math-error-draft-images') || '[]');
@@ -179,7 +197,7 @@ export default function Page() {
       setNote(localStorage.getItem('math-error-draft-note') || '');
     } catch {}
     setDraftReady(true);
-  }).catch(e => setError(e.message)); let initial:'codex'|'qwen'='codex';try{if(localStorage.getItem('math-model-provider')==='qwen')initial='qwen';}catch{}providerRef.current=initial;setProvider(initial);void connect(initial); }, []);
+  }).catch(e => setError(e.message)); let initial:Provider='codex';try{const saved=localStorage.getItem('math-model-provider');if(saved==='qwen'||saved==='minimax')initial=saved;}catch{}providerRef.current=initial;setProvider(initial);void connect(initial); }, []);
   useEffect(() => {
     if (!draftReady || selectedJob !== null) return;
     try {
@@ -299,9 +317,10 @@ export default function Page() {
 
   return <main>
     <header className="topbar"><div className="brand"><span className="brand-icon">∑</span><div><strong>数学错题</strong><span>把每一次错误，变成下一次的进步</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" disabled={running} onClick={()=>void connect(providerRef.current,true)}>刷新连接</button></div></header>
-    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['grading','自动改作业'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
+    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['grading','自动改作业'],['answers','老师答案库'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
     {tab !== 'grading' && <QueueStatus queue={queue}/>}
     {tab === 'grading' && <GradingWorkbench provider={provider} model={model} effort={effort} models={models} ready={connectionReady} onProvider={changeProvider} onModel={changeModel} onEffort={changeEffort} onConfigure={()=>changeTab('analyze')} />}
+    {tab === 'answers' && <AnswerLibrary provider={provider} model={model} effort={effort} ready={connectionReady} onConfigure={()=>changeTab('analyze')} onDirtyChange={setAnswerDirty} />}
     {tab === 'batch'&&<BatchImporter provider={provider} model={model} effort={effort} ready={connectionReady} onDirtyChange={setBatchDirty} onConfigure={()=>{setTab('analyze');window.scrollTo({top:100,behavior:'smooth'});}} onRefresh={refresh}/>}
     {tab === 'analyze' && <>
       <div className="intro"><div><p className="eyebrow">初中数学 / 整道大题</p><h1>看清错在哪里，再找到原因。</h1><p>模型先分析，你核对分类和标签后再收录。</p></div><span className="version">本地错题库</span></div>
@@ -313,14 +332,15 @@ export default function Page() {
           <div className="sample-row"><span>用现有资料试一试</span><button disabled={busy || reviewDirty} onClick={() => sample('1')}>计算题样例</button><button disabled={busy || reviewDirty} onClick={() => sample('4')}>几何题样例</button></div>
           <div className="image-list">{selectedImages.map(image => <article className="image-card" key={image.id}><button className="preview" onClick={() => setZoom(image)} aria-label={`放大 ${image.name}`}><img src={imageUrl(image.id)} alt={`题目原图 ${image.name}`} /></button><div className="image-caption"><span title={image.name}>{image.name}{image.sourceImageId?' · 批量切题':''}</span>{image.sourceImageId&&<button className="text-button" onClick={()=>{const source=images.find(item=>item.id===image.sourceImageId);if(source)setZoom(source);}}>查看整页原图</button>}<button className="delete-button" disabled={busy || running} onClick={() => remove(image)}>{jobs.some(j => j.imageIds.includes(image.id)) ? '移出本题' : '删除'}</button></div></article>)}</div>
           <label className="field">补充说明 <span>可选</span><textarea value={note} onChange={e => setNote(e.target.value)} maxLength={4000} disabled={running} placeholder="例如：只分析第9题；红笔是老师订正。" rows={3} /></label>
-          <label className="field">分析通道<select value={provider} disabled={running||busy} onChange={e=>changeProvider(e.target.value as 'codex'|'qwen')}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API · 直连阿里云</option></select></label>
+          <label className="field">分析通道<select value={provider} disabled={running||busy} onChange={e=>changeProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API · 直连阿里云</option><option value="minimax">MiniMax · 订阅套餐</option></select></label>
           {provider==='qwen'&&<QwenSettings onSaved={()=>{if(providerRef.current==='qwen')void connect('qwen');}}/>}
-          <div className="model-fields"><label className="field">分析模型<select value={model} onChange={e => changeModel(e.target.value)} disabled={!models.length || running}>{!models.length && <option>正在读取模型…</option>}{models.map(m => <option key={m.model} value={m.model}>{modelDisplayName(m)}</option>)}</select></label><label className="field">思考深度<select value={effort} onChange={e => changeEffort(e.target.value)} disabled={!models.length || running}>{selectedModel?.supportedReasoningEfforts.map(e => <option value={e.reasoningEffort} key={e.reasoningEffort}>{effortNames[e.reasoningEffort] || e.reasoningEffort}</option>)}</select></label></div>
-          <button className="primary" onClick={start} disabled={!selectedImages.length || !model || busy || running || !connectionReady || reviewDirty}>{running ? job?.message : job?.result ? '用当前设置重新分析' : '开始分析'}<span>→</span></button><p className="privacy">原图和错题库保存在本机。本次分析发送到{provider==='qwen'?'阿里云千问 API':'所选 Codex 模型'}；发送当前图片、说明和启用的错因标签规则。</p>
+          {provider==='minimax'&&<MiniMaxSettings onSaved={()=>{if(providerRef.current==='minimax')void connect('minimax');}}/>}
+          <div className="model-fields"><label className="field">分析模型<select value={model} onChange={e => changeModel(e.target.value)} disabled={!models.length || running}>{!models.length && <option>正在读取模型…</option>}{models.map(m => <option key={m.model} value={m.model}>{modelDisplayName(m)}</option>)}</select></label><label className="field">思考深度<select value={effort} onChange={e => changeEffort(e.target.value)} disabled={!models.length || running}>{selectedModel?.supportedReasoningEfforts.map(e => <option value={e.reasoningEffort} key={e.reasoningEffort}>{providerEffortName(provider,e.reasoningEffort)}</option>)}</select></label></div>
+          <button className="primary" onClick={start} disabled={!selectedImages.length || !model || busy || running || !connectionReady || reviewDirty}>{running ? job?.message : job?.result ? '用当前设置重新分析' : '开始分析'}<span>→</span></button><p className="privacy">原图和错题库保存在本机。本次分析发送到{provider==='minimax'?'MiniMax':provider==='qwen'?'阿里云千问 API':'所选 Codex 模型'}；发送当前图片、说明和启用的错因标签规则。</p>
           {message && <p role="status" className="success">{message}</p>}{error && <p role="alert" className="alert">{error}</p>}
         </section>
         <section className="panel analysis-panel" aria-label="分析结果"><div className="panel-heading"><h2>分析结果</h2><span>与原图对照</span></div>
-          {job?.result ? <><div className="result-meta">{job.provider==='qwen'?'千问 API':'Codex'} · {job.result.model} · {effortNames[job.result.effort]||job.result.effort} · {new Date(job.result.analyzedAt).toLocaleString('zh-CN')}</div><AnalysisView data={job.result.analysis} tags={knowledgeTags(categories.find(c=>c.id===primaryCategory)?.name || job.result.analysis.knowledgeCategory, relatedCategories.map(id=>categories.find(c=>c.id===id)?.name))} onAdoptLabel={addCustomLabel} />
+          {job?.result ? <><div className="result-meta">{providerDisplayName(job.provider)} · {job.result.model} · {providerEffortName(job.provider,job.result.effort)} · {new Date(job.result.analyzedAt).toLocaleString('zh-CN')}</div><AnalysisReferences result={job.result} /><AnalysisView data={job.result.analysis} tags={knowledgeTags(categories.find(c=>c.id===primaryCategory)?.name || job.result.analysis.knowledgeCategory, relatedCategories.map(id=>categories.find(c=>c.id===id)?.name))} onAdoptLabel={addCustomLabel} />
             <AnalysisEditor key={job.id} job={job} labels={labels} busy={busy} onDirtyChange={setReviewDirty} onSave={(analysis, count, verified, version) => saveAnalysisReview(job, analysis, count, verified, version)} />
             <section className="confirm-box"><div className="confirm-title"><div><h3>{record ? '已收录，可继续修正' : '人工确认后收录'}</h3><p>这里保存分类与标签；待确认的错因不自动勾选，知识统计只计主分类。</p></div>{record && <span>已确认</span>}</div>
               {reviewDirty && <p className="alert">请先保存或取消上方的题干与分析校对。</p>}
@@ -340,7 +360,7 @@ export default function Page() {
             const title=j.result?.analysis.title || '题目分析';
             return <article className="history-entry" key={j.id}>
               <button className={selectedJob===j.id ? 'history-item selected' : 'history-item'} disabled={busy} onClick={()=>openJob(j)}>
-                <strong>{title}</strong><span>{j.provider==='qwen' ? '千问 API' : 'Codex'} · {j.model} · {effortNames[j.effort] || j.effort}</span>
+                <strong>{title}</strong><span>{providerDisplayName(j.provider)} · {j.model} · {providerEffortName(j.provider,j.effort)}</span>
                 <small>{new Date(j.createdAt).toLocaleString('zh-CN')} · {records.some(r=>r.jobId===j.id) ? '已收录' : j.status==='completed' ? '待确认' : j.status==='failed' ? '未完成' : j.status==='queued' ? '等待分析' : '分析中'}</small>
               </button>
               <button className="history-delete" type="button" aria-label={`删除分析记录：${title}`} title={j.status==='running' ? '正在分析，完成后可删除' : j.status==='queued' ? '删除分析记录并取消等待' : '删除分析记录'} disabled={busy || j.status==='running'} onClick={()=>void deleteAnalysis(j)}><span aria-hidden="true">×</span></button>

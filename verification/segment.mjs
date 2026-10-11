@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { CodexClient } from './codex-client.mjs';
 import { runCodexTurn } from './codex-turn.mjs';
 import { qwenJson } from './qwen.mjs';
+import { minimaxJson } from './minimax.mjs';
 
 const string={type:'string'}, coordinate={type:'number',minimum:0,maximum:1};
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
@@ -48,6 +49,6 @@ async function codexSegment({images,model,effort,note,onProgress}) {
 
 export async function segmentQuestions({images,provider,model,effort,note='',onProgress=()=>{}}) {
   if(!Array.isArray(images)||!images.length||images.length>5)throw new Error('批量切题需要1至5张照片');
-  const raw=provider==='qwen'?(await qwenJson({images:images.map(image=>image.path),model,effort,system,prompt:prompt(note),schema:segmentationSchema})).data:provider==='codex'?await codexSegment({images,model,effort,note,onProgress}):(()=>{throw new Error('分析通道无效');})();
+  const raw=['qwen','minimax'].includes(provider)?(await (provider==='minimax'?minimaxJson:qwenJson)({images:images.map(image=>image.path),model,effort,system,prompt:prompt(note),schema:segmentationSchema,onProgress})).data:provider==='codex'?await codexSegment({images,model,effort,note,onProgress}):(()=>{throw new Error('分析通道无效');})();
   return mapDetectedCandidates(raw,images);
 }

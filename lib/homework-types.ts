@@ -1,5 +1,14 @@
+import type { AnswerProblem } from './answer-library-types';
+
 export type HomeworkImage = { id: string; role: 'student' | 'teacher'; name: string; mime: string };
+export type HomeworkReferenceResolution = {
+  mode: 'library' | 'model' | 'mixed'; message: string;
+  matches: { problemId: string; version: number; evidence: string }[];
+  queries?: string[]; unmatched?: string[];
+};
+export type HomeworkLibraryDiagram = { id: string; jobId: string; index: number; name: string; problemId: string; pageNumber: number };
 export type GradingQuestion = {
+  referenceProblemId?: string; referenceSource?: 'library' | 'model' | 'not_compared';
   submissionStatus?: 'answered' | 'unanswered' | 'uncertain';
   questionLabel: string; studentAnswer: string; teacherAnswer: string; studentMethod: string; teacherMethod: string;
   answerComparison: 'correct' | 'incorrect' | 'uncertain' | 'not_compared'; methodComparison: 'same' | 'different' | 'uncertain' | 'not_compared'; methodValidity: 'valid' | 'invalid' | 'uncertain' | 'not_compared';
@@ -7,8 +16,11 @@ export type GradingQuestion = {
   studentRegions: { x: number; y: number; w: number; h: number }[];
   status: string; statusLabel: string; processWarning: boolean;
 };
-export type HomeworkResult = { provider: string; model: string; effort: string; analyzedAt: string; grading: {
+export type HomeworkResult = { provider: string; model: string; effort: string; analyzedAt: string; referenceResolution?: HomeworkReferenceResolution; grading: {
   title: string; pairMatches: boolean; pairNote: string; uncertainReadings: string[]; questions: GradingQuestion[];
   summary: { total: number; correct: number; incorrect: number; differentMethod: number; needsReview: number; unanswered?: number; compared?: number };
 } };
-export type HomeworkJob = { id: string; studentImageId: string; teacherImageIds: string[]; provider: string; model: string; effort: string; note: string; status: string; message: string; createdAt: string; result: HomeworkResult | null };
+export type HomeworkJob = { id: string; studentImageId: string; teacherImageIds: string[]; provider: string; model: string; effort: string; note: string; status: string; message: string; createdAt: string; result: HomeworkResult | null;
+  answerSource?: 'images' | 'auto' | 'library'; teacherAnswers?: (AnswerProblem & { problemId?: string })[];
+  referenceResolution?: HomeworkReferenceResolution; libraryDiagrams?: HomeworkLibraryDiagram[];
+};

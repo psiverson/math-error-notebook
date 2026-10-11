@@ -5,6 +5,7 @@ import { workbench } from '../../../lib/workbench';
 import { checkLocalRequest } from '../../../verification/local-store.mjs';
 import { cropBytes, drawingSvg, figureData, figureStore } from '../../../lib/figures.mjs';
 import { redrawFigure } from '../../../verification/redraw.mjs';
+import { aiScheduler } from '../../../lib/ai-scheduler.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const active = new Set<string>();
@@ -35,7 +36,7 @@ export async function POST(request:Request) {
     const bytes=await cropBytes(workbench.store.imagePath(body.imageId),body.crop);
     temp=await mkdtemp(path.join(os.tmpdir(),'math-figure-'));
     const file=path.join(temp,'crop.png');await writeFile(file,bytes);
-    const draft=await redrawFigure(file,job.model,job.effort,workbench.store.effectiveJob(job).result!.analysis.recognizedQuestion,job.provider||'codex');
+    const draft=await aiScheduler.run(()=>redrawFigure(file,job.model,job.effort,workbench.store.effectiveJob(job).result!.analysis.recognizedQuestion,job.provider||'codex'));
     return Response.json({elements:draft.elements,notes:draft.notes,preview:`data:image/svg+xml;base64,${Buffer.from(drawingSvg(draft.elements)).toString('base64')}`});
   } catch(e) {return Response.json({error:e instanceof Error?e.message:'配图处理失败'},{status:400});}
   finally {if(activeId)active.delete(activeId);if(temp)await rm(temp,{recursive:true,force:true});}

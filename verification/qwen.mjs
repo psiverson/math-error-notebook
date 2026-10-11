@@ -29,8 +29,9 @@ export function saveQwenSettings({model,apiKey,baseUrl=QWEN_BASE_URL},root='data
   writeFileSync(temp,JSON.stringify({baseUrl,model,apiKey:apiKey||previous.apiKey}),{mode:0o600});renameSync(temp,file);
   return publicQwenSettings(root);
 }
+export function modelOutputError(message) { return Object.assign(new Error(message),{code:'MODEL_OUTPUT_DATA'}); }
 export function validateOutput(value,schema,location='结果') {
-  const invalid=()=>{throw new Error(`模型返回格式不符合要求：${location}，请重试`);};
+  const invalid=()=>{throw modelOutputError(`模型返回格式不符合要求：${location}，请重试`);};
   if(schema.type==='object') {
     if(!value || typeof value!=='object' || Array.isArray(value))invalid();
     if((schema.required||[]).some(k=>!Object.hasOwn(value,k)))invalid();
@@ -50,11 +51,11 @@ export function validateOutput(value,schema,location='结果') {
 // Only final assistant messages are used. Reasoning items never enter our records.
 export function finalQwenText(response) {
   if(response?.status!=='completed')throw new Error(response?.status==='incomplete'?'千问输出达到限制或未完成，请缩小范围后重试':'千问输出未正常完成，请重试');
-  if(!Array.isArray(response.output))throw new Error('千问响应格式异常');
+  if(!Array.isArray(response.output))throw modelOutputError('千问响应格式异常');
   const messages=response.output.filter(item=>item.type==='message' && item.role==='assistant');
   if(messages.some(item=>item.status && item.status!=='completed'))throw new Error('千问消息未完成');
   const content=messages.flatMap(item=>item.content||[]).filter(item=>item.type==='output_text').map(item=>item.text).join('\n');
-  if(!content.trim())throw new Error('千问没有返回分析内容');
+  if(!content.trim())throw modelOutputError('千问没有返回分析内容');
   return content;
 }
 function stoppedError() {
@@ -103,7 +104,7 @@ export async function qwenJson({images=[],model,effort='thinking',system,prompt,
     if(!response.ok){let detail;try{detail=await wait(response.json());}catch{checkStopped(signal);if(timedOut)throw new Error('千问请求超时，请稍后重试');}const help={401:'API Key 无效或地域不匹配',403:'无权访问该模型，请检查开通状态',404:'模型或接口不存在',429:'额度不足或请求过于频繁',400:'请求参数不受支持，请核对模型的图片、JSON和思考模式支持'};const tooLarge=detail?.code==='BadRequest.TooLarge'||detail?.error?.code==='BadRequest.TooLarge';throw new Error(`千问请求失败（HTTP ${response.status}）：${tooLarge?'图片或请求数据超过接口大小限制，请减少照片数量或分开提交':help[response.status]||'服务暂时不可用，请稍后重试'}`);}
     let result;try{result=await wait(response.json());}catch(e){checkStopped(signal);if(timedOut||e.name==='TimeoutError'||e.name==='AbortError')throw e;throw new Error('千问接口返回格式异常');}
     const text=finalQwenText(result),usage=result.usage;
-    let value;try{value=JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g,''));}catch{throw new Error('千问未返回有效 JSON，请重试或改用普通模式');}
+    let value;try{value=JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g,''));}catch{throw modelOutputError('千问未返回有效 JSON，请重试或改用普通模式');}
     const data=validateOutput(value,schema);checkStopped(signal);return {data,usage};
   }catch(e){
     if(signal?.aborted)throw stoppedError();

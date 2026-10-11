@@ -7,3 +7,5 @@ verification/results/
 *.log
 .env*
 !.env.example
+verification/import-homework-sample.mjs
+verification/run-grading-sample.mjs

@@ -21,7 +21,7 @@ export async function POST(request:Request) {
       const form=await request.formData(),files=form.getAll('images'),provider=form.get('provider'),model=form.get('model'),effort=form.get('effort'),note=form.get('note');
       if(!files.length||files.length>5||files.some(file=>typeof file==='string'||file.size>20*1024*1024))throw new Error('每批上传1至5张图片，每张小于20MB');
       if(typeof provider!=='string'||typeof model!=='string'||typeof effort!=='string'||typeof note!=='string')throw new Error('批量导入参数无效');
-      const available=await connection(provider);if(!available.authenticated)throw new Error(provider==='qwen'?'请先配置千问 API Key':'请先在本机 Codex 中登录');
+      const available=await connection(provider);if(!available.authenticated)throw new Error(provider==='minimax'?'请先配置并验证 MiniMax 订阅 Key':provider==='qwen'?'请先配置千问 API Key':'请先在本机 Codex 中登录');
       const selected=available.models.find(item=>item.model===model);if(!selected?.supportedReasoningEfforts.some(item=>item.reasoningEffort===effort))throw new Error('当前模型与思考深度不可用');
       const added:Upload[]=[];
       try{

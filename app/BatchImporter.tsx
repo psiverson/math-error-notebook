@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { BatchJobProgress, type JobSummary, type QueueSnapshot } from './QueueStatus';
-import type { BatchCandidate, BatchPart, ImportBatch } from '../lib/types';
+import type { BatchCandidate, BatchPart, ImportBatch, Provider } from '../lib/types';
+import { providerDisplayName } from '../lib/provider-display';
 
 const endpoint = '/api/batches', imageUrl = (id:string) => `/api/workbench?image=${encodeURIComponent(id)}`;
 async function api(options?:RequestInit, url=endpoint) {
@@ -32,7 +33,7 @@ function CropEditor({ part, index, disabled, onChange, onRemove, removable }: {
 }
 
 export default function BatchImporter({ provider, model, effort, ready, onConfigure, onRefresh, onDirtyChange }: {
-  provider:'codex'|'qwen'; model:string; effort:string; ready:boolean; onConfigure:()=>void; onRefresh:()=>Promise<unknown>; onDirtyChange?:(dirty:boolean)=>void;
+  provider:Provider; model:string; effort:string; ready:boolean; onConfigure:()=>void; onRefresh:()=>Promise<unknown>; onDirtyChange?:(dirty:boolean)=>void;
 }) {
   const [batches,setBatches] = useState<ImportBatch[]>([]), [selectedId,setSelectedId] = useState('');
   const [draft,setDraft] = useState<BatchCandidate[]>([]), [draftVersion,setDraftVersion] = useState(0), [selectedCandidates,setSelectedCandidates] = useState<string[]>([]);
@@ -185,7 +186,7 @@ export default function BatchImporter({ provider, model, effort, ready, onConfig
   }
 
   return <section className="page-section batch-page"><div className="page-title"><div><p className="eyebrow">多张错题照片 / 先切题再分析</p><h1>批量错题导入</h1><p>切题按批排队，题目最多 2 道同时分析；上一批处理中也可继续导入和确认下一批。</p></div><b>{batches.length}</b></div>
-    <div className="panel batch-upload"><div><strong>当前分析通道：{provider==='qwen' ? '千问 API' : 'Codex'} · {model || '未就绪'}</strong><p>新批次使用当前设置；已入队的题目继续使用确认时的设置。上传内容默认都是错题，正确题请提前截掉。</p><button type="button" disabled={busy} onClick={() => void configure()}>切换通道或模型</button></div><div><input ref={input} className="file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={event => { const files=Array.from(event.target.files || []); event.target.value=''; void upload(files); }}/><label className="field">批次说明 <span>可选</span><textarea rows={2} maxLength={2000} disabled={busy} value={note} onChange={event => setNote(event.target.value)} placeholder="例如：第2张是第1张最后一题的续页。"/></label><button className="primary" disabled={!ready || !model || busy} onClick={() => void choosePhotos()}>{busy ? '正在处理…' : '选择 1–5 张照片并识别切题'}</button>{!ready && <p className="alert">当前通道尚未连接，请先完成配置。</p>}</div></div>
+    <div className="panel batch-upload"><div><strong>当前分析通道：{providerDisplayName(provider)} · {model || '未就绪'}</strong><p>新批次使用当前设置；已入队的题目继续使用确认时的设置。上传内容默认都是错题，正确题请提前截掉。</p><button type="button" disabled={busy} onClick={() => void configure()}>切换通道或模型</button></div><div><input ref={input} className="file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={event => { const files=Array.from(event.target.files || []); event.target.value=''; void upload(files); }}/><label className="field">批次说明 <span>可选</span><textarea rows={2} maxLength={2000} disabled={busy} value={note} onChange={event => setNote(event.target.value)} placeholder="例如：第2张是第1张最后一题的续页。"/></label><button className="primary" disabled={!ready || !model || busy} onClick={() => void choosePhotos()}>{busy ? '正在处理…' : '选择 1–5 张照片并识别切题'}</button>{!ready && <p className="alert">当前通道尚未连接，请先完成配置。</p>}</div></div>
     {message && <p role="status" className="success">{message}</p>}{error && <p role="alert" className="alert">{error}</p>}
     {!!batches.length && <div className="batch-layout"><aside className="panel batch-list"><h2>导入记录</h2>{batches.map(batch => <button type="button" disabled={busy} className={batch.id===selected?.id ? 'active' : ''} key={batch.id} onClick={() => void selectBatch(batch.id)}><strong>{new Date(batch.createdAt).toLocaleString('zh-CN')}</strong><span>{batch.sourceImageIds.length} 张照片 · {batch.candidates.length} 道候选</span><small>{batch.message}</small></button>)}</aside>
       {selected && <div className="batch-review"><div className="panel batch-status"><div><strong>{selected.status==='review' ? '请核对切题结果' : selected.status==='confirmed' ? '已生成逐题任务' : selected.status==='failed' ? '切题需要处理' : selected.status==='queued' ? '等待切题' : '正在自动切题'}</strong><p>{selected.message}</p></div><div className="batch-actions">{selected.status==='failed' && <button disabled={busy} onClick={() => void retry()}>重新识别</button>}{['review','failed'].includes(selected.status) && <button disabled={busy} onClick={() => addManual()}>手动新增候选题</button>}{selected.status!=='confirmed' && <button disabled={busy} className="delete-button" onClick={() => void remove()}>移除批次</button>}</div></div>

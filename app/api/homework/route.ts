@@ -10,6 +10,12 @@ export async function GET(request: Request) {
     checkLocalRequest(request);
     const imageId = new URL(request.url).searchParams.get('image');
     const { store } = homeworkWorkbench;
+    const params = new URL(request.url).searchParams;
+    if (params.has('referenceJob') || params.has('diagram')) {
+      if (imageId || !params.has('referenceJob') || !params.has('diagram') || !/^(0|[1-9][0-9]*)$/.test(params.get('diagram') || '')) throw new Error('教师答案图形请求无效');
+      const jobId = params.get('referenceJob')!, index = Number(params.get('diagram'));
+      return new Response(new Uint8Array(store.diagramBytes(jobId, index)), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
+    }
     if (imageId) {
       const image = store.getImage(imageId);
       return new Response(new Uint8Array(store.imageBytes(imageId)), { headers: { 'Content-Type': image.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
@@ -38,9 +44,10 @@ export async function POST(request: Request) {
       return Response.json({ job: queue.cancel(body.jobId) });
     }
     if (body.action !== 'grade') throw new Error('未知批改操作');
+    if (['teacherAnswers', 'libraryDiagramImages', 'libraryDiagrams', 'referenceResolution', 'snapshots', 'preparedReferences'].some(key => Object.hasOwn(body, key))) throw new Error('批改仅接受教师答案库编号，不接受客户端答案正文或图形路径');
     const config = await connection(body.provider);
     if (!config.authenticated || !config.models.some(item => item.model === body.model && item.supportedReasoningEfforts.some(e => e.reasoningEffort === body.effort))) throw new Error('请检查模型连接和思考深度');
-    const job = store.addJob(body);
+    const job = await store.addJob({ studentImageId: body.studentImageId, teacherImageIds: body.teacherImageIds, teacherProblemIds: body.teacherProblemIds, answerSource: body.answerSource, provider: body.provider, model: body.model, effort: body.effort, note: body.note });
     void queue.run();
     return Response.json({ job });
   } catch (error) { return failure(error); }
