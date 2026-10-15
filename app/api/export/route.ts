@@ -1,3 +1,4 @@
+import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { workbench } from '../../../lib/workbench';
@@ -13,7 +14,7 @@ export const dynamic = 'force-dynamic';
 function fontCss() {
   return readFileSync(path.join(process.cwd(),'node_modules/katex/dist/katex.min.css'),'utf8').replace(/url\(fonts\/([^)]*)\)/g, (_,file:string) => `url(data:font/${file.endsWith('woff2')?'woff2':'woff'};base64,${readFileSync(path.join(process.cwd(),'node_modules/katex/dist/fonts',file)).toString('base64')})`);
 }
-export async function POST(request:Request) {
+async function handlePOST(request:Request) {
   try {
     checkLocalRequest(request);
     const form = await request.formData();
@@ -36,7 +37,7 @@ export async function POST(request:Request) {
     return new Response(paperHtml(questions,fontCss()),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   } catch(error) { return new Response(error instanceof Error ? error.message : '组卷失败',{status:400}); }
 }
-export async function GET(request:Request) {
+async function handleGET(request:Request) {
   try {
     checkLocalRequest(request);
     const id = new URL(request.url).searchParams.get('job');
@@ -51,3 +52,7 @@ export async function GET(request:Request) {
     return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   } catch(error) { return new Response(error instanceof Error ? error.message : '导出失败',{status:400}); }
 }
+
+export const POST = withDataAccess(handlePOST);
+
+export const GET = withDataAccess(handleGET);

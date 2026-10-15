@@ -95,6 +95,7 @@ function answersRoute(store, connection, queueOverrides = {}) {
   const { outputText } = ts.transpileModule(route, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const exports = {};
   const dependencies = {
+    '../../../lib/handoff-guard.mjs': { withDataAccess },
     '../../../lib/answer-library-workbench': { answerLibraryWorkbench: { store, queue: { status: () => store.queueStatus(), run: () => assert.fail('Bulk operations must not start or retry work'), ...queueOverrides } } },
     '../../../lib/workbench': { connection },
     '../../../verification/local-store.mjs': { checkLocalRequest: () => {} },
@@ -1086,3 +1087,4 @@ test('invalid editable content, review flags and version numbers cannot create o
   assert.throws(() => store.saveProblem(first.id, 1, invalid), /编号无效/);
   assert.equal(store.getProblem(first.id).version, 1); assert.equal(store.getVersions(first.id).length, 1);
 });
+import { withDataAccess } from '../lib/handoff-guard.mjs';

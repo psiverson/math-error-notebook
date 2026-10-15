@@ -1,3 +1,4 @@
+import { recoverHandoff } from '../lib/handoff.mjs';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -42,7 +43,7 @@ export function imageMime(bytes) {
 
 export class LocalStore {
   constructor(root) {
-    this.root = path.resolve(root); this.imagesRoot = path.join(this.root, 'images');
+    this.root = path.resolve(root); recoverHandoff(this.root); this.imagesRoot = path.join(this.root, 'images');
     this.indexPath = path.join(this.root, 'verification.json'); this.databasePath = path.join(this.root, 'notebook.sqlite');
     mkdirSync(this.imagesRoot, { recursive: true });
     this.db = new Database(this.databasePath); this.db.pragma('journal_mode = WAL'); this.db.pragma('foreign_keys = ON');

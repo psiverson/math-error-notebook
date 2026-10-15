@@ -1,3 +1,4 @@
+import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { workbench, connection, runQueue, analysisQueueStatus } from '../../../lib/workbench';
 import { runBatchQueue } from '../../../lib/batch-workbench';
 import { createBatch, listBatches, getBatch, saveCandidates, retryBatch, removeBatch, confirmBatch } from '../../../lib/batch-import.mjs';
@@ -9,11 +10,11 @@ const failure=(error:unknown)=>Response.json({error:error instanceof Error?error
 function progressSnapshot() {
   return { queue: analysisQueueStatus(), jobsSummary: workbench.store.effectiveJobs().map(job => ({ id: job.id, status: job.status, message: job.message, title: job.result?.analysis.title || '题目分析', model: job.model, effort: job.effort })) };
 }
-export async function GET(request:Request) {
+async function handleGET(request:Request) {
   try{checkLocalRequest(request);const id=new URL(request.url).searchParams.get('id');return Response.json({...(id?{batch:getBatch(workbench.store,id)}:{batches:listBatches(workbench.store)}),...progressSnapshot()},{headers:{'Cache-Control':'no-store'}});}
   catch(error){return failure(error);}
 }
-export async function POST(request:Request) {
+async function handlePOST(request:Request) {
   try{
     checkLocalRequest(request);
     if(Number(request.headers.get('content-length')||0)>105*1024*1024)throw new Error('批量上传总内容过大');
@@ -38,3 +39,7 @@ export async function POST(request:Request) {
     throw new Error('未知批量导入操作');
   }catch(error){return failure(error);}
 }
+
+export const GET = withDataAccess(handleGET);
+
+export const POST = withDataAccess(handlePOST);

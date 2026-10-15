@@ -1,3 +1,4 @@
+import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { homeworkWorkbench } from '../../../lib/homework-workbench';
 import { connection } from '../../../lib/workbench';
 import { checkLocalRequest, imageMime } from '../../../verification/local-store.mjs';
@@ -5,7 +6,7 @@ import { checkLocalRequest, imageMime } from '../../../verification/local-store.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const failure = (error: unknown) => Response.json({ error: error instanceof Error ? error.message : '批改操作失败' }, { status: 400 });
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   try {
     checkLocalRequest(request);
     const imageId = new URL(request.url).searchParams.get('image');
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
     return Response.json({ images: store.listImages(), jobs: store.listJobs() });
   } catch (error) { return failure(error); }
 }
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   try {
     checkLocalRequest(request);
     const { store, queue } = homeworkWorkbench;
@@ -52,3 +53,7 @@ export async function POST(request: Request) {
     return Response.json({ job });
   } catch (error) { return failure(error); }
 }
+
+export const GET = withDataAccess(handleGET);
+
+export const POST = withDataAccess(handlePOST);

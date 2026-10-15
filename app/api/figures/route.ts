@@ -1,3 +1,4 @@
+import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import { aiScheduler } from '../../../lib/ai-scheduler.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const active = new Set<string>();
-export async function GET(request:Request) {
+async function handleGET(request:Request) {
   try {
     checkLocalRequest(request);
     const jobId=new URL(request.url).searchParams.get('job');
@@ -18,7 +19,7 @@ export async function GET(request:Request) {
     return Response.json({figures,previews:await Promise.all(figures.map((f:Parameters<typeof figureData>[1])=>figureData(workbench.store,f)))},{headers:{'Cache-Control':'no-store'}});
   } catch(e) {return Response.json({error:e instanceof Error?e.message:'读取失败'},{status:400});}
 }
-export async function POST(request:Request) {
+async function handlePOST(request:Request) {
   let temp:string|undefined; let activeId:string|undefined;
   try {
     checkLocalRequest(request);
@@ -41,3 +42,7 @@ export async function POST(request:Request) {
   } catch(e) {return Response.json({error:e instanceof Error?e.message:'配图处理失败'},{status:400});}
   finally {if(activeId)active.delete(activeId);if(temp)await rm(temp,{recursive:true,force:true});}
 }
+
+export const GET = withDataAccess(handleGET);
+
+export const POST = withDataAccess(handlePOST);

@@ -1,3 +1,4 @@
+import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { readFileSync } from 'node:fs';
 import { workbench, connection, runQueue, analysisQueueStatus } from '../../../lib/workbench';
 import type { Upload, Job } from '../../../lib/types';
@@ -6,7 +7,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function failure(error: unknown) { return Response.json({ error: error instanceof Error ? error.message : '操作失败' }, { status: 400 }); }
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   try {
     checkRequest(request);
     const query = new URL(request.url).searchParams;
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
     return Response.json({ images: workbench.store.state.images, jobs: workbench.store.effectiveJobs(), queue: analysisQueueStatus(), ...workbench.store.overview() });
   } catch (error) { return failure(error); }
 }
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   try {
     checkRequest(request);
     if (Number(request.headers.get('content-length') || 0) > 105 * 1024 * 1024) throw new Error('上传内容过大');
@@ -109,7 +110,7 @@ export async function POST(request: Request) {
     throw new Error('未知操作');
   } catch (error) { return failure(error); }
 }
-export async function DELETE(request: Request) {
+async function handleDELETE(request: Request) {
   try {
     checkRequest(request);
     const { id } = await request.json();
@@ -118,3 +119,9 @@ export async function DELETE(request: Request) {
     return Response.json({ deleted: true });
   } catch (error) { return failure(error); }
 }
+
+export const GET = withDataAccess(handleGET);
+
+export const POST = withDataAccess(handlePOST);
+
+export const DELETE = withDataAccess(handleDELETE);

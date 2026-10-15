@@ -1,3 +1,4 @@
+import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { answerLibraryWorkbench } from '../../../lib/answer-library-workbench';
 import { connection } from '../../../lib/workbench';
 import { checkLocalRequest } from '../../../verification/local-store.mjs';
@@ -21,7 +22,7 @@ function checkedExecutionMode(executionMode:unknown = 'batch') {
   if (executionMode !== 'batch' && executionMode !== 'single') throw new Error('识别执行方式无效');
   return executionMode;
 }
-export async function GET(request:Request) {
+async function handleGET(request:Request) {
   try {
     checkLocalRequest(request);
     const params = new URL(request.url).searchParams, {store} = answerLibraryWorkbench;
@@ -38,7 +39,7 @@ export async function GET(request:Request) {
     return Response.json(overview(), {headers:{'Cache-Control':'no-store'}});
   } catch (error) { return failure(error); }
 }
-export async function POST(request:Request) {
+async function handlePOST(request:Request) {
   try {
     checkLocalRequest(request);
     const {store,queue} = answerLibraryWorkbench;
@@ -100,3 +101,7 @@ export async function POST(request:Request) {
     throw new Error('未知答案库操作');
   } catch (error) { return failure(error); }
 }
+
+export const GET = withDataAccess(handleGET);
+
+export const POST = withDataAccess(handlePOST);

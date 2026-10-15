@@ -8,6 +8,7 @@ import BatchImporter from './BatchImporter';
 import QueueStatus from './QueueStatus';
 import GradingWorkbench from './GradingWorkbench';
 import AnswerLibrary from './AnswerLibrary';
+import HandoffControls from './HandoffControls';
 import KnowledgeCategorySettings, { type CategoryMutation } from './KnowledgeCategorySettings';
 import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
@@ -317,6 +318,7 @@ export default function Page() {
 
   return <main>
     <header className="topbar"><div className="brand"><span className="brand-icon">∑</span><div><strong>数学错题</strong><span>把每一次错误，变成下一次的进步</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" disabled={running} onClick={()=>void connect(providerRef.current,true)}>刷新连接</button></div></header>
+    <HandoffControls blocked={reviewDirty || batchDirty || answerDirty || busy} />
     <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['grading','自动改作业'],['answers','老师答案库'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
     {tab !== 'grading' && <QueueStatus queue={queue}/>}
     {tab === 'grading' && <GradingWorkbench provider={provider} model={model} effort={effort} models={models} ready={connectionReady} onProvider={changeProvider} onModel={changeModel} onEffort={changeEffort} onConfigure={()=>changeTab('analyze')} />}

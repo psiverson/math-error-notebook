@@ -233,6 +233,7 @@ function routeFor(store, queue, connection) {
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
   runInNewContext(code, { exports, require: name => {
+    if (name.endsWith('handoff-guard.mjs')) return { withDataAccess };
     if (name.endsWith('homework-workbench')) return { homeworkWorkbench: { store, queue } };
     if (name.endsWith('/workbench')) return { connection };
     if (name.endsWith('local-store.mjs')) return { checkLocalRequest: () => {}, imageMime: () => 'image/png' };
@@ -261,3 +262,4 @@ test('HTTP自动批改只收ID，拒绝客户端答案正文；安全GET返回�
     assert.equal((await route.GET(new Request(`http://localhost:3210/api/homework?${query}`))).status, 400);
   }
 });
+import { withDataAccess } from '../lib/handoff-guard.mjs';

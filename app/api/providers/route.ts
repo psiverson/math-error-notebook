@@ -1,12 +1,13 @@
+import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { publicQwenSettings, saveQwenSettings, qwenJson } from '../../../verification/qwen.mjs';
 import { checkLocalRequest } from '../../../verification/local-store.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
-export async function GET(request:Request) {
+async function handleGET(request:Request) {
   try{checkLocalRequest(request);return Response.json(publicQwenSettings(),{headers:{'Cache-Control':'no-store'}});}
   catch(e){return Response.json({error:e instanceof Error?e.message:'配置读取失败'},{status:400});}
 }
-export async function POST(request:Request) {
+async function handlePOST(request:Request) {
   try{
     checkLocalRequest(request);
     if(Number(request.headers.get('content-length')||0)>4096)throw new Error('配置内容过大');
@@ -20,3 +21,7 @@ export async function POST(request:Request) {
     throw new Error('未知配置操作');
   }catch(e){return Response.json({error:e instanceof Error?e.message:'配置操作失败'},{status:400});}
 }
+
+export const GET = withDataAccess(handleGET);
+
+export const POST = withDataAccess(handlePOST);

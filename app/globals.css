@@ -79,3 +79,17 @@
 .history-pagination button{min-width:78px;white-space:nowrap}
 @media(max-width:650px){.history-pagination{gap:10px;flex-wrap:wrap}.history-pagination span{order:-1;flex-basis:100%}.history-delete{width:34px;height:34px;top:6px;right:6px}.history-entry .history-item{padding-right:49px}}
 
+:root { --handoff-border: #d9e3e0; }
+.handoff-toolbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin:12px 0; padding:14px 20px; border:1px solid var(--handoff-border); border-radius:14px; background:#f6faf8; }
+.handoff-toolbar strong { margin-right:12px; }
+.handoff-toolbar small { color:#54665e; }
+.handoff-actions { display:flex; gap:10px; }
+.handoff-dialog { width:min(660px, calc(100vw - 32px)); max-height:85vh; overflow:auto; border:1px solid var(--handoff-border); border-radius:18px; padding:26px; color:#253b32; background:white; box-shadow:0 20px 80px #10261d40; }
+.handoff-dialog::backdrop { background:#10261d88; }
+.handoff-dialog p { line-height:1.7; overflow-wrap:anywhere; }
+.handoff-dialog h2 { margin-top:0; }
+.handoff-preview { border-block:1px solid var(--handoff-border); padding:14px 0; margin:16px 0; }
+.handoff-confirm { display:flex; align-items:flex-start; gap:10px; margin:18px 0; line-height:1.6; }
+.handoff-confirm input { margin-top:6px; flex-shrink:0; }
+.handoff-error { color:#a52d27; background:#fff1ef; padding:12px; border-radius:8px; }
+.handoff-footer { display:flex; justify-content:flex-end; margin-top:20px; }
