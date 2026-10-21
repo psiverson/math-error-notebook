@@ -19,6 +19,7 @@ function editableAnalysis(analysis: Analysis): Analysis {
   return structuredClone({ ...analysis,
     title: analysis.title || '', recognizedQuestion: analysis.recognizedQuestion || '',
     originalWorkSummary: analysis.originalWorkSummary || '', correctionSummary: analysis.correctionSummary || '',
+    approachGuidance: analysis.approachGuidance || '', knowledgeExtension: analysis.knowledgeExtension || '',
     correctApproach: analysis.correctApproach || '', commonMistakeWarning: analysis.commonMistakeWarning || '',
     knowledgePoints: analysis.knowledgePoints || [], errors: analysis.errors || [],
     uncertainReadings: analysis.uncertainReadings || [], newLabelSuggestions: analysis.newLabelSuggestions || [],
@@ -89,8 +90,10 @@ export default function AnalysisEditor({ job, labels, busy, onSave, onDirtyChang
         <label className="field">错因解释<textarea rows={4} value={error.explanation} maxLength={10000} onChange={event => changeError(index, 'explanation', event.target.value)} /></label>
         <label className="field">改正建议<textarea rows={3} value={error.advice} maxLength={10000} onChange={event => changeError(index, 'advice', event.target.value)} /></label>
       </div>)}
-      <label className="field">正确解答<textarea rows={6} value={draft.correctApproach} maxLength={30000} onChange={event => change('correctApproach', event.target.value)} /></label>
+      <label className="field">思路点拨<textarea rows={4} value={draft.approachGuidance} maxLength={10000} onChange={event => change('approachGuidance', event.target.value)} /></label>
+      <label className="field">满分解答<textarea rows={6} value={draft.correctApproach} maxLength={30000} onChange={event => change('correctApproach', event.target.value)} /></label>
       <label className="field">易错警示<textarea rows={3} value={draft.commonMistakeWarning} maxLength={5000} onChange={event => change('commonMistakeWarning', event.target.value)} /></label>
+      <label className="field">考点延伸<textarea rows={4} value={draft.knowledgeExtension} maxLength={10000} onChange={event => change('knowledgeExtension', event.target.value)} /></label>
       <label className="field">需要对照原图确认 <span>每行一项</span><textarea rows={3} value={draft.uncertainReadings.join('\n')} maxLength={50000} onChange={event => change('uncertainReadings', event.target.value.split('\n'))} /></label>
       <p className="muted">校对保存正文；分类与统计标签请在下方确认区核对后保存。</p>
       {saveError && <p className="alert" role="alert">{saveError}</p>}
@@ -99,7 +102,9 @@ export default function AnalysisEditor({ job, labels, busy, onSave, onDirtyChang
     <details className="original-analysis"><summary>查看模型原始识别</summary><p className="muted">此处是本次模型原始结果；保存校对不会改写它。</p>
       <h4>原始题干</h4><pre>{job.originalAnalysis?.recognizedQuestion ?? saved.recognizedQuestion}</pre>
       <h4>原始分析</h4><pre>{(job.originalAnalysis ?? saved).errors?.map(error => `${error.label}\n位置：${error.location}\n证据：${error.evidence}\n分析：${error.explanation}\n建议：${error.advice}`).join('\n\n') || '没有错因条目。'}</pre>
+      {!!(job.originalAnalysis ?? saved).approachGuidance && <><h4>原始思路点拨</h4><pre>{(job.originalAnalysis ?? saved).approachGuidance}</pre></>}
       <h4>原始解答</h4><pre>{job.originalAnalysis?.correctApproach ?? saved.correctApproach}</pre>
+      {!!(job.originalAnalysis ?? saved).knowledgeExtension && <><h4>原始考点延伸</h4><pre>{(job.originalAnalysis ?? saved).knowledgeExtension}</pre></>}
     </details>
   </section>;
 }

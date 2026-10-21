@@ -143,3 +143,21 @@ Windows 自动优先查找 Codex 桌面应用附带的当前 CLI，再查找 PAT
 在新电脑安装 Node.js 22 后，下载并解压仓库，在文件夹终端依次运行 `npm ci`、`npm run build`，再双击“启动验证版.cmd”。在页面配置千问 API Key 后即可分析。Codex 通道需另行安装并登录 Codex CLI。
 
 需要迁移已有错题时，停止旧电脑服务后，通过自己的移动硬盘复制完整 data 文件夹到新电脑同一项目目录；不要将 data 上传仓库。
+
+## 2026-10-22 解答结构更新
+
+错因分析下新增“思路点拨”，解答采用简洁规范的“满分解答”，末尾新增“考点延伸”。三个分析通道在同一次请求中生成这些内容，支持永久校对和导出。旧记录保持原样，重新分析后生成新增内容。
+
+第25题分类资料见 [48题分类与解答规范](docs/book25-classification.md) 和 [结构化分类数据](docs/book25-classification.json)，不自动覆盖已有题库分类。
+
+### 在另一台电脑安装
+
+安装 Node.js 22.13 或更高版本，下载 main 分支 ZIP 并解压。在包含 package.json 的项目目录打开 PowerShell，依次运行：
+
+```powershell
+npm ci
+npm run build
+npm start
+```
+
+打开 http://127.0.0.1:3210 。已有 Git 安装先停止本机程序，在项目目录执行 `git pull --ff-only origin main`，再执行上述三条命令，保留 data 目录。个人题库通过页面顶部“导出交接包”带到另一台电脑后导入，模型登录和密钥分别配置。

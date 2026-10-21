@@ -43,7 +43,7 @@ function fixture(t) {
 test('完整人工校对独立存SQLite，重启仍生效，原AI结果及用量逐字保留', t => {
   const { store, open, completed } = fixture(t);
   const job = completed(), raw = JSON.stringify(job.result);
-  const analysis = original({ title: '人工标题', recognizedQuestion: '校对后的条件。\n(1)求值。\n(2)证明。', correctApproach: '人工逐步重算的完整解答' });
+  const analysis = original({ title: '人工标题', recognizedQuestion: '校对后的条件。\n(1)求值。\n(2)证明。', correctApproach: '人工逐步重算的完整解答', approachGuidance: '先用相似转移等腰条件，再按三种等边讨论。', knowledgeExtension: '指定某边为腰时，仅保留该边参与的两种等边关系。' });
   const effective = store.saveReview(job.id, review(analysis, 0, 2, true));
   assert.equal(effective.review.version, 1);
   assert.equal(effective.review.sourceJobId, job.id);
@@ -62,6 +62,8 @@ test('完整人工校对独立存SQLite，重启仍生效，原AI结果及用量
   const restarted = open();
   assert.equal(restarted.effectiveJob(job.id).result.analysis.title, '人工标题');
   assert.equal(restarted.review(job.id).version, 1);
+  assert.equal(restarted.effectiveJob(job.id).result.analysis.approachGuidance, analysis.approachGuidance);
+  assert.equal(restarted.effectiveJob(job.id).result.analysis.knowledgeExtension, analysis.knowledgeExtension);
   assert.equal(JSON.stringify(restarted.state.jobs.find(item => item.id === job.id).result), raw);
   assert.equal(restarted.db.pragma('foreign_key_check').length, 0);
 });

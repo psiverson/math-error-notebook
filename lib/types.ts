@@ -8,6 +8,7 @@ export type Analysis = {
   title: string; recognizedQuestion: string; knowledgeCategory?: string; relatedKnowledgeCategories?: string[]; knowledgePoints: string[];
   originalWorkSummary: string; correctionSummary: string;
   errors: { label: string; location: string; evidence: string; explanation: string; advice: string; certainty: 'observed' | 'needs_confirmation' }[];
+  approachGuidance?: string; knowledgeExtension?: string;
   correctApproach: string; commonMistakeWarning?: string; uncertainReadings: string[];
   newLabelSuggestions: { name: string; definition: string; evidence: string }[];
   sourceSubquestionLabels?: string[]; subquestionReadingUncertain?: boolean;
