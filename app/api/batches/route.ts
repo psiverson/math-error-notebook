@@ -27,13 +27,13 @@ async function handlePOST(request:Request) {
       const added:Upload[]=[];
       try{
         for(const entry of files){const file=entry as File;added.push(workbench.store.addImage(file.name,Buffer.from(await file.arrayBuffer())));}
-        const batch=createBatch(workbench.store,{sourceImageIds:added.map(image=>image.id),provider,model,effort,note});void runBatchQueue();return Response.json({batch},{status:202});
+        const batch=createBatch(workbench.store,{sourceImageIds:added.map(image=>image.id),provider,model,effort,note});void runBatchQueue().catch((error:unknown)=>console.error('批量切题调度失败',error));return Response.json({batch},{status:202});
       }catch(error){for(const image of added){try{workbench.store.deleteImage(image.id);}catch{}}throw error;}
     }
     if(Number(request.headers.get('content-length')||0)>1024*1024)throw new Error('切题草稿过大');
     const body=await request.json();if(typeof body.id!=='string')throw new Error('批次编号无效');
     if(body.action==='save')return Response.json({batch:saveCandidates(workbench.store,body.id,body.version,body.candidates)});
-    if(body.action==='retry'){const batch=retryBatch(workbench.store,body.id);void runBatchQueue();return Response.json({batch},{status:202});}
+    if(body.action==='retry'){const batch=retryBatch(workbench.store,body.id);void runBatchQueue().catch((error:unknown)=>console.error('批量切题调度失败',error));return Response.json({batch},{status:202});}
     if(body.action==='remove')return Response.json(removeBatch(workbench.store,body.id));
     if(body.action==='confirm'){const result=await confirmBatch(workbench.store,body.id,body.version);void runQueue();return Response.json(result);}
     throw new Error('未知批量导入操作');

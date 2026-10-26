@@ -166,3 +166,10 @@ test('队列保留左右图片顺序，失败后继续下一份并保存结果',
   });
   await queue.run(); const jobs = store.listJobs(); assert.equal(calls, 2); assert.equal(jobs.find(x => x.id === first.id).status, 'failed'); assert.equal(jobs.find(x => x.id === second.id).status, 'completed');
 });
+
+test('独立读取的源小问编号重复或为空时拒绝批改',()=>{
+  for(const sourceQuestionLabels of [['(1)','(1)'],['(1)',' (1) '],['(1)',' ']])
+    assert.throws(()=>normalizeGrading({...raw(question()),sourceQuestionLabels}),/原稿小问编号为空或重复/);
+  const result=normalizeGrading({...raw(question()),sourceQuestionLabels:['(1)','(2)'],questions:[question(),blank({questionLabel:'(2)'})]});
+  assert.equal(result.summary.unanswered,1);
+});
