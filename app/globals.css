@@ -93,3 +93,14 @@
 .handoff-confirm input { margin-top:6px; flex-shrink:0; }
 .handoff-error { color:#a52d27; background:#fff1ef; padding:12px; border-radius:8px; }
 .handoff-footer { display:flex; justify-content:flex-end; margin-top:20px; }
+
+/* Readable analysis with consistent icon and label alignment. */
+main{max-width:1800px;padding-inline:24px}
+.correction-summary .summary-row{grid-template-columns:128px minmax(0,1fr)}
+.correction-summary .summary-row>strong{display:grid;grid-template-columns:20px minmax(0,1fr);align-content:start;align-items:start;gap:6px;padding:14px 12px;font-size:14px;line-height:1.85}
+.summary-icon{display:inline-flex;justify-content:center;width:20px;line-height:1.85}
+.correction-summary .summary-row>.math-text,.correction-summary .summary-row>div:not(.math-text){padding:14px}
+.correction-summary .math-text{font-size:16px;line-height:1.85}
+.correction-summary .summary-error>b{font-size:15px}
+@media(max-width:760px){main{padding-inline:16px}}
+@media(max-width:600px){.correction-summary .summary-row{grid-template-columns:1fr}.correction-summary .summary-row>strong{padding:10px 13px}.correction-summary .summary-row>.math-text,.correction-summary .summary-row>div:not(.math-text){padding:10px 13px}}

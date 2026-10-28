@@ -52,13 +52,13 @@ function AnalysisView({ data, tags, onAdoptLabel }: { data: Analysis; tags: stri
   return <>
     <h2>{data.title}</h2><div className="tags">{tags.map(k => <span key={k}>{k}</span>)}</div>
     <section className="correction-summary" aria-label="订正速览">
-      <div className="summary-row"><strong>📝 原题</strong><MathText text={data.recognizedQuestion} /></div>
-      <div className="summary-row"><strong>✍️ 我的原作答</strong><MathText text={data.originalWorkSummary} /></div>
-      <div className="summary-row"><strong>🔍 错因分析</strong><div>{data.errors.length ? data.errors.map((error,index) => <div className="summary-error" key={index}><b>{index + 1}. {error.label}{error.certainty === 'needs_confirmation' ? ' · 待确认' : ''}</b><MathText text={error.explanation} /></div>) : <span className="muted">未找到足够证据确认错误，请结合原图核对。</span>}</div></div>
-      {!!data.approachGuidance?.trim() && <div className="summary-row"><strong>思路点拨</strong><MathText text={data.approachGuidance} /></div>}
-      <div className="summary-row"><strong>✅ 满分解答</strong><MathText text={data.correctApproach} /></div>
-      <div className="summary-row warning-row"><strong>⚠️ 易错警示</strong><MathText text={warning} /></div>
-      {!!data.knowledgeExtension?.trim() && <div className="summary-row"><strong>考点延伸</strong><MathText text={data.knowledgeExtension} /></div>}
+      <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">📝</span><span>原题</span></strong><MathText text={data.recognizedQuestion} /></div>
+      <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">✍️</span><span>我的原作答</span></strong><MathText text={data.originalWorkSummary} /></div>
+      <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">🔍</span><span>错因分析</span></strong><div>{data.errors.length ? data.errors.map((error,index) => <div className="summary-error" key={index}><b>{index + 1}. {error.label}{error.certainty === 'needs_confirmation' ? ' · 待确认' : ''}</b><MathText text={error.explanation} /></div>) : <span className="muted">未找到足够证据确认错误，请结合原图核对。</span>}</div></div>
+      {!!data.approachGuidance?.trim() && <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">💡</span><span>思路点拨</span></strong><MathText text={data.approachGuidance} /></div>}
+      <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">✅</span><span>满分解答</span></strong><MathText text={data.correctApproach} /></div>
+      <div className="summary-row warning-row"><strong><span className="summary-icon" aria-hidden="true">⚠️</span><span>易错警示</span></strong><MathText text={warning} /></div>
+      {!!data.knowledgeExtension?.trim() && <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">🌱</span><span>考点延伸</span></strong><MathText text={data.knowledgeExtension} /></div>}
     </section>
     <details className="analysis-details"><summary>查看识别文本、证据与逐项建议</summary>
       <div className="reading-detail"><h4>订正痕迹</h4><MathText text={data.correctionSummary} /></div>
