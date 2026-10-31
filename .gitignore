@@ -3,6 +3,8 @@ runtime/
 .next/
 data/
 tmp/
+资料/
+数学/
 *.tsbuildinfo
 verification/results/
 *.log

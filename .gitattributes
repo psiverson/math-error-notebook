@@ -1,0 +1,15 @@
+# Keep line endings stable across the Windows and Linux machines that share
+# this repository, so a checkout never shows the whole file as modified.
+* text=auto eol=lf
+
+# Batch files are launched by cmd.exe, which is happiest with Windows endings.
+*.cmd text eol=crlf
+
+# Binary assets must never be line-ending converted.
+*.jpg binary
+*.png binary
+*.pdf binary
+*.docx binary
+*.sqlite binary
+*.woff binary
+*.woff2 binary
