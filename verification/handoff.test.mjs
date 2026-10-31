@@ -9,8 +9,27 @@ import {AnswerLibraryStore} from '../lib/answer-library-store.mjs';
 import {HomeworkStore} from '../lib/homework-store.mjs';
 import {snapshot,writePackage,unpackPackage,importPackage,readHistory,relationship,assertIdle,recoverHandoff,receivePackage} from '../lib/handoff.mjs';
 import {exclusively,withDataAccess} from '../lib/handoff-guard.mjs';
+import {figureStore,figureData,saveFigureFile,figureFilePath} from '../lib/figures.mjs';
+import sharp from 'sharp';
 
 const jpeg=Buffer.from([255,216,255,1,2,3]);
+test('上传配图随交接恢复，缺失文件阻止生成不完整交接包',async t=>{
+  const a=fixture(t),b=fixture(t);
+  const figures=figureStore(a.store);figureStore(b.store);
+  const image=a.store.addImage('题目.jpg',jpeg);
+  const job=a.store.addJob({imageIds:[image.id],model:'test',effort:'high',note:''});
+  job.status='completed';a.store.save();
+  const png=await sharp({create:{width:20,height:30,channels:3,background:'white'}}).png().toBuffer();
+  const fileId=await saveFigureFile(a.root,png);
+  figures.save(job.id,[{kind:'file',fileId}]);
+  const original=await figureData(a.store,figures.get(job.id)[0]);
+  const pkg=await exported(a);
+  assert.ok(pkg.manifest.files.some(file=>file.path===`figures/${fileId}.png`));
+  await apply(b,await staged(b,pkg));
+  assert.equal(await figureData(b.store,figureStore(b.store).get(job.id)[0]),original);
+  rmSync(figureFilePath(a.root,fileId));
+  await assert.rejects(()=>exported(a),/缺少/);
+});
 function fixture(t){
   const root=mkdtempSync(path.join(os.tmpdir(),'math-handoff-test-'));
   const store=new LocalStore(root),answers=new AnswerLibraryStore(store.db,root);answers.recoverInterrupted();const homework=new HomeworkStore(store.db,root,{answerStore:answers});

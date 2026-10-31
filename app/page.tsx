@@ -14,7 +14,7 @@ import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 import { knowledgeTags, matchesKnowledge } from '../lib/knowledge-tags.mjs';
 import { createKeywordMatcher } from '../lib/keyword-search.mjs';
-import { difficultyLevels, difficultyName, matchesDifficulty } from '../lib/difficulty.mjs';
+import { difficultyLevels, difficultyName, matchesDifficulty, questionNumberFrom } from '../lib/difficulty.mjs';
 import { modelDisplayName, selectModelSettings } from '../lib/model-selection.mjs';
 import { providerDisplayName, providerEffortName } from '../lib/provider-display';
 import { HISTORY_PAGE_SIZE, historyPageWindow } from '../lib/history-pagination.mjs';
@@ -129,7 +129,7 @@ export default function Page() {
       ...r.labels.map(label => label.name),
     ];
     const errorMatch = !errorReasonFilters.length || r.labels.some(label => errorReasonFilters.includes(label.id));
-    return matchesKnowledge(r,knowledgeFilters) && matchesDifficulty(r,difficultyFilters) && errorMatch && libraryMatcher(searchable);
+    return matchesKnowledge(r,knowledgeFilters) && matchesDifficulty(r,difficultyFilters) && errorMatch && libraryMatcher(searchable,questionNumberFrom(analysis?.questionNumber,analysis?.title,analysis?.recognizedQuestion));
   });
   const paperRecords = filteredRecords.filter(r => paperIds.includes(r.jobId));
   function paperCheck(item:Job) {

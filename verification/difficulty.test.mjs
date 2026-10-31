@@ -5,6 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { LocalStore } from './local-store.mjs';
 import { difficultyForQuestionNumber, inferDifficulty, questionNumberFrom } from '../lib/difficulty.mjs';
+test('次数不作为题号且开头编号优先于正文引用',()=>{
+ assert.equal(questionNumberFrom('第1次旋转'),null);
+ assert.equal(questionNumberFrom('25. 如图，求第1次旋转后的面积'),25);
+ assert.equal(questionNumberFrom('25. 参考第1题的方法'),25);
+ assert.equal(inferDifficulty({recognizedQuestion:'25. 求第1次旋转后的面积'}),'advanced');
+});
 
 test('题号规则把 1-17 设为基础、18 和 25 设为较高、其余设为中等',()=>{
   assert.equal(difficultyForQuestionNumber(1),'basic');

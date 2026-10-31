@@ -20,7 +20,8 @@ try {
     $mathReady = $mathPage.Content.Contains('math-error-notebook')
 } catch {}
 if (-not $mathReady) {
-    $mathNode = (Get-Command node -ErrorAction Stop).Source
+    $mathPortableNode = Join-Path $mathRoot 'runtime\node.exe'
+    $mathNode = if (Test-Path -LiteralPath $mathPortableNode) { $mathPortableNode } else { (Get-Command node -ErrorAction Stop).Source }
     $mathNext = Join-Path $mathRoot 'node_modules/next/dist/bin/next'
     if (-not (Test-Path -LiteralPath (Join-Path $mathRoot '.next/BUILD_ID'))) {
         throw 'Build missing. Run npm install and npm run build in this folder first.'

@@ -5,7 +5,7 @@ import { workbench } from '../../../lib/workbench';
 import { knowledgeTags } from '../../../lib/knowledge-tags.mjs';
 import { exportHtml } from '../../../lib/export-html';
 import { paperHtml, type PaperQuestion } from '../../../lib/paper-html';
-import { figureData } from '../../../lib/figures.mjs';
+import { figureData, figureStore } from '../../../lib/figures.mjs';
 import { ensureAutomaticFigures } from '../../../lib/automatic-figures.mjs';
 import { answerLibraryWorkbench } from '../../../lib/answer-library-workbench';
 import { validatedPaperQuestion } from '../../../lib/analysis-review.mjs';
@@ -19,6 +19,10 @@ function fontCss() {
 async function questionFigures(job:Job,text:string) {
   const clean = await ensureAutomaticFigures(workbench.store,job,text,{answerStore:answerLibraryWorkbench.store});
   return Promise.all(clean.figures.map((figure:Parameters<typeof figureData>[1])=>figureData(workbench.store,figure)));
+}
+async function savedQuestionFigures(job:Job) {
+  const saved = figureStore(workbench.store).get(job.id);
+  return Promise.all(saved.map((figure:Parameters<typeof figureData>[1])=>figureData(workbench.store,figure)));
 }
 function originalImageData(id:string) {
   const image = workbench.store.getImage(id) as Upload;
@@ -40,7 +44,7 @@ async function handlePOST(request:Request) {
         if (!record) throw new Error('所选题目已不在错题库，请刷新后重新选择');
         const job = workbench.store.effectiveJob(id) as Job;
         const text = validatedPaperQuestion(job, form.get(`question-${id}`));
-        figures[id] = await questionFigures(job,text);
+        figures[id] = await savedQuestionFigures(job);
         exportRecords.push(record);
         exportJobs.push({...job,result:job.result ? {...job.result,analysis:{...job.result.analysis,recognizedQuestion:text}} : job.result});
       }
@@ -74,7 +78,7 @@ async function handleGET(request:Request) {
     await Promise.all(records.map(async record => {
       const job = jobs.find(item => item.id === record.jobId);
       if (!job?.result) throw new Error('分析结果不存在，无法导出');
-      figures[record.jobId] = await questionFigures(job,job.result.analysis.recognizedQuestion);
+      figures[record.jobId] = await savedQuestionFigures(job);
     }));
     const html = exportHtml(records,jobs,workbench.store.categories(),originalImageData,fontCss(),new URL(request.url).searchParams.get('knowledge')==='1',figures);
     return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
