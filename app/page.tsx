@@ -13,10 +13,12 @@ import KnowledgeCategorySettings, { type CategoryMutation } from './KnowledgeCat
 import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 import { knowledgeTags, matchesKnowledge } from '../lib/knowledge-tags.mjs';
+import { createKeywordMatcher } from '../lib/keyword-search.mjs';
+import { difficultyLevels, difficultyName, matchesDifficulty } from '../lib/difficulty.mjs';
 import { modelDisplayName, selectModelSettings } from '../lib/model-selection.mjs';
 import { providerDisplayName, providerEffortName } from '../lib/provider-display';
 import { HISTORY_PAGE_SIZE, historyPageWindow } from '../lib/history-pagination.mjs';
-import type { Upload, Model, Job, Analysis, AnalysisResult, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics, QueueState, Provider } from '../lib/types';
+import type { Upload, Model, Job, Analysis, AnalysisResult, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics, QueueState, Provider, Difficulty } from '../lib/types';
 
 const endpoint = '/api/workbench';
 const imageUrl = (id: string) => `${endpoint}?image=${encodeURIComponent(id)}`;
@@ -100,6 +102,9 @@ export default function Page() {
   const [mergeSource, setMergeSource] = useState(''), [mergeTarget, setMergeTarget] = useState('');
   const [draftReady, setDraftReady] = useState(false);
   const [knowledgeFilters, setKnowledgeFilters] = useState<string[]>([]);
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const [difficultyFilters, setDifficultyFilters] = useState<Difficulty[]>([]);
+  const [errorReasonFilters, setErrorReasonFilters] = useState<string[]>([]);
   const primaryCategoryRef=useRef(primaryCategory), knowledgeFiltersRef=useRef(knowledgeFilters), selectedJobRef=useRef(selectedJob);
   primaryCategoryRef.current=primaryCategory; knowledgeFiltersRef.current=knowledgeFilters; selectedJobRef.current=selectedJob;
   const [paperIds, setPaperIds] = useState<string[]>([]);
@@ -107,7 +112,25 @@ export default function Page() {
   const [paperTexts, setPaperTexts] = useState<Record<string,string>>({});
   const [paperTextVersions, setPaperTextVersions] = useState<Record<string,number>>({});
   const [figureBusy, setFigureBusy] = useState<Record<string,boolean>>({});
-  const filteredRecords = records.filter(r => matchesKnowledge(r, knowledgeFilters));
+  const [figureBatch, setFigureBatch] = useState<{running:boolean;total:number;done:number;failed:number;current:string;errors:string[]}|null>(null);
+  const [figureProvider, setFigureProvider] = useState('');
+  const libraryMatcher = createKeywordMatcher(libraryQuery);
+  const filteredRecords = records.filter(r => {
+    const found = jobs.find(value => value.id === r.jobId);
+    const analysis = found?.result?.analysis;
+    const categoryNames = [r.primaryCategory,...r.relatedCategories].map(id => categories.find(category => category.id === id)?.name || id);
+    const searchable = [
+      analysis?.title,
+      analysis?.recognizedQuestion,
+      analysis?.questionNumber,
+      found?.note,
+      difficultyName(r.difficulty),
+      ...categoryNames,
+      ...r.labels.map(label => label.name),
+    ];
+    const errorMatch = !errorReasonFilters.length || r.labels.some(label => errorReasonFilters.includes(label.id));
+    return matchesKnowledge(r,knowledgeFilters) && matchesDifficulty(r,difficultyFilters) && errorMatch && libraryMatcher(searchable);
+  });
   const paperRecords = filteredRecords.filter(r => paperIds.includes(r.jobId));
   function paperCheck(item:Job) {
     const analysis = item.result!.analysis;
@@ -116,6 +139,9 @@ export default function Page() {
   }
   const incompletePaper = paperRecords.some(item => { const found=jobs.find(value => value.id === item.jobId); return found?.result && paperCheck(found).blocking; });
   function changeKnowledgeFilters(next:string[]) { setKnowledgeFilters(next); setPaperIds([]); }
+  function changeLibraryQuery(next:string) { setLibraryQuery(next); setPaperIds([]); }
+  function changeDifficultyFilters(next:Difficulty[]) { setDifficultyFilters(next); setPaperIds([]); }
+  function changeErrorReasonFilters(next:string[]) { setErrorReasonFilters(next); setPaperIds([]); }
   const initializedReview = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null), uploadMode = useRef<'new'|'append'>('new'), dialogRef = useRef<HTMLDialogElement>(null);
   const job = jobs.find(j => j.id === selectedJob), record = records.find(r => r.jobId === selectedJob), running = !!job && ['queued','running'].includes(job.status);
@@ -211,6 +237,22 @@ export default function Page() {
   useEffect(() => { const timer = setInterval(() => { if (!deletingJob.current) void refresh().catch(e => setError(e.message)); }, jobs.some(j => ['queued','running'].includes(j.status)) ? 2000 : 5000); return () => clearInterval(timer); }, [jobs.some(j => ['queued','running'].includes(j.status))]);
   useEffect(() => { if (zoom) dialogRef.current?.showModal(); }, [zoom]);
   useEffect(() => {
+    if (!figureBatch?.running) return;
+    const timer = setTimeout(async () => {
+      try { const data = await api('/api/figures?batch=1'); setFigureBatch(data); } catch {}
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [figureBatch]);
+  async function startFigureBatch() {
+    setBusy(true); setError('');
+    try {
+      const data = await api('/api/figures', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'batch', provider: figureProvider || undefined }) });
+      setFigureBatch(data);
+      setMessage(data.total ? `已开始补齐 ${data.total} 道题的配图，每题单独调用一次模型。` : '所有题目的配图都已就绪。');
+    } catch (e) { setError(e instanceof Error ? e.message : '批量配图失败'); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => {
     if (!job?.result) { initializedReview.current = null; return; }
     if (!categories.length || initializedReview.current === job.id) return;
     initializedReview.current = job.id;
@@ -275,6 +317,19 @@ export default function Page() {
   }
   async function confirm() { if (!job?.result) return; setBusy(true); setError(''); try { const data = await send({action:'confirm',jobId:job.id,primaryCategory,relatedCategories,labelIds:selectedLabels}); applyOverview(data); setMessage(record ? '已更新这道错题，统计同步完成。' : '已确认并收录到错题库，统计同步完成。'); } catch(e) { setError(e instanceof Error ? e.message : '保存失败'); } finally { setBusy(false); } }
   async function unconfirm() { if (!job) return; setBusy(true); setError(''); try { const data = await send({action:'unconfirm',jobId:job.id}); applyOverview(data); setMessage('已移出错题库，这次分析和原图仍然保留。'); } catch(e) { setError(e instanceof Error ? e.message : '移出失败'); } finally { setBusy(false); } }
+  async function changeDifficulty(value:NotebookRecord,difficulty:Difficulty) {
+    if (value.difficulty === difficulty) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      applyOverview(await send({action:'update-difficulty',jobId:value.jobId,difficulty}));
+      setPaperIds([]);
+      setMessage(`已将该题设为${difficultyName(difficulty)}。`);
+    } catch(caught) {
+      setError(caught instanceof Error ? caught.message : '难度修改失败');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function deleteRecord(value:NotebookRecord) {
     const title=jobs.find(j => j.id === value.jobId)?.result?.analysis.title || '这道错题';
     if (!window.confirm(`从错题库删除“${title}”？\n删除后不再参与统计。原图和分析记录保留，可在“全部分析记录”中重新确认收录。`)) return;
@@ -380,18 +435,46 @@ export default function Page() {
     </>}
     {tab === 'library' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">人工确认的数据</p><h1>错题库</h1><p>每张卡片代表一道完整大题，可返回原图永久校对题干、解答、错因及标签。</p></div><b>{records.length}</b></div>
       {!!records.length && <div className="library-toolbar"><a href="/api/export" target="_blank" rel="noopener noreferrer">导出全部 PDF</a><span>打开排版页后选择“保存为 PDF”</span></div>}
+      {!!records.length && <div className="library-search" role="search">
+        <label><span>模糊搜索题目</span><input type="search" value={libraryQuery} onChange={event=>changeLibraryQuery(event.target.value)} placeholder="例如：2025虹口 一模25题；小明晚上由A处到B处" /></label>
+        {libraryQuery && <button type="button" onClick={()=>changeLibraryQuery('')}>清除搜索</button>}
+        <small>标题、题干、地区年份、题号、知识点和错因均可组合搜索。</small>
+      </div>}
       {!!records.length && <form id="paper-export" className="paper-toolbar" action="/api/export" method="post" target="_blank" rel="noopener" onSubmit={event=>{if(incompletePaper){event.preventDefault();setError('所选题目有小问遗漏，请先核对题干。');}}}>
-        <div><strong>勾选题干 · 组卷重练</strong><p>按下方顺序组卷；填空题每页 3 题，简答 / 材料题每页 1 题。勾选后可核对、修改本次导出的题干。</p></div>
-        <fieldset><legend>按知识分类挑选题目</legend><p>匹配主分类或关联分类，多选时满足任意一个即可。切换分类会清空已选题目，请重新勾选。</p><div className="check-grid">{[{id:'triangle-group',name:'三角形相关（含全等、相似、勾股、三角比）'},...categories].map(c=><label key={c.id}><input type="checkbox" checked={knowledgeFilters.includes(c.id)} onChange={e=>changeKnowledgeFilters(e.target.checked?[...knowledgeFilters,c.id]:knowledgeFilters.filter(id=>id!==c.id))}/>{c.name}（{records.filter(r=>matchesKnowledge(r,[c.id])).length}）</label>)}</div><button type="button" onClick={()=>changeKnowledgeFilters([])}>显示全部分类</button><p>当前匹配 {filteredRecords.length} 题 / 共 {records.length} 题</p></fieldset><div className="paper-controls"><label><input type="checkbox" checked={filteredRecords.length > 0 && paperRecords.length === filteredRecords.length} disabled={!filteredRecords.length} onChange={e => setPaperIds(e.target.checked ? filteredRecords.map(r => r.jobId) : [])} />全选筛选结果</label><span>已选 {paperRecords.length} 题</span><button type="submit" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button></div>
-        <p>导出题干、已保存配图和作答空白。几何图优先从原图裁取，无法分离时可重绘并核对后采用。</p>{incompletePaper && <p className="alert" role="alert">所选题目存在已知的小问遗漏，请在下方补全题干后导出。</p>}
+        <div><strong>挑选题目 · 组卷或导出解析</strong><p>搜索和筛选可以组合使用。填空题每页 3 题，简答 / 材料题每页 1 题；勾选后可核对、修改本次导出的题干。</p></div>
+        <div className="library-filters">
+          <details className="filter-panel">
+            <summary><strong>按知识分类挑选题目</strong><span>{knowledgeFilters.length ? `已选 ${knowledgeFilters.length} 项` : '未限定知识分类'}</span></summary>
+            <p>匹配主分类或关联分类，多选时满足任意一个即可。切换筛选会清空已选题目。</p>
+            <div className="check-grid">{[{id:'triangle-group',name:'三角形相关（含全等、相似、勾股、三角比）'},...categories].map(c=><label key={c.id}><input type="checkbox" checked={knowledgeFilters.includes(c.id)} onChange={e=>changeKnowledgeFilters(e.target.checked?[...knowledgeFilters,c.id]:knowledgeFilters.filter(id=>id!==c.id))}/>{c.name}（{records.filter(r=>matchesKnowledge(r,[c.id])).length}）</label>)}</div>
+            <button type="button" onClick={()=>changeKnowledgeFilters([])}>显示全部分类</button>
+          </details>
+          <details className="filter-panel">
+            <summary><strong>按难度挑选题目</strong><span>{difficultyFilters.length ? difficultyFilters.map(difficultyName).join('、') : '未限定难度'}</span></summary>
+            <p>默认规则：第 1–17 题为基础，第 18、25 题为较高，其余题号为中等；每题也可在卡片上手动修改。</p>
+            <div className="difficulty-filter-grid">{difficultyLevels.map(level=><label key={level.id}><input type="checkbox" checked={difficultyFilters.includes(level.id as Difficulty)} onChange={e=>changeDifficultyFilters(e.target.checked?[...difficultyFilters,level.id as Difficulty]:difficultyFilters.filter(id=>id!==level.id))}/>{level.name}（{records.filter(r=>r.difficulty===level.id).length}）</label>)}</div>
+            <button type="button" onClick={()=>changeDifficultyFilters([])}>显示全部难度</button>
+          </details>
+          <details className="filter-panel">
+            <summary><strong>按错因挑选题目</strong><span>{errorReasonFilters.length ? `已选 ${errorReasonFilters.length} 项` : '未限定错因'}</span></summary>
+            <p>仅列出当前错题库中实际使用的错因，多选时满足任意一个即可。</p>
+            <div className="check-grid">{labels.filter(label=>records.some(record=>record.labels.some(item=>item.id===label.id))).map(label=><label key={label.id} title={label.definition}><input type="checkbox" checked={errorReasonFilters.includes(label.id)} onChange={e=>changeErrorReasonFilters(e.target.checked?[...errorReasonFilters,label.id]:errorReasonFilters.filter(id=>id!==label.id))}/>{label.name}（{records.filter(record=>record.labels.some(item=>item.id===label.id)).length}）</label>)}</div>
+            <button type="button" onClick={()=>changeErrorReasonFilters([])}>显示全部错因</button>
+          </details>
+        </div>
+        <p className="filter-summary">当前匹配 <strong>{filteredRecords.length}</strong> 题 / 共 {records.length} 题</p>
+        <div className="paper-controls"><label><input type="checkbox" checked={filteredRecords.length > 0 && paperRecords.length === filteredRecords.length} disabled={!filteredRecords.length} onChange={e => setPaperIds(e.target.checked ? filteredRecords.map(r => r.jobId) : [])} />全选筛选结果</label><span>已选 {paperRecords.length} 题</span><button type="submit" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button><button type="submit" formAction="/api/export?mode=analysis" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题目和解析</button><button type="button" disabled={busy || figureBatch?.running} onClick={() => void startFigureBatch()}>{figureBatch?.running ? `配图补齐中 ${figureBatch.done}/${figureBatch.total}` : '补齐全部配图'}</button><label className="figure-channel">配图通道<select disabled={busy || figureBatch?.running} value={figureProvider} onChange={e => setFigureProvider(e.target.value)}><option value="">跟随原题通道</option><option value="codex">Codex</option><option value="qwen">千问</option><option value="minimax">MiniMax</option></select></label></div>
+        <p>导出题干、已保存配图和作答空白。几何图优先从原图裁取，无法分离时可重绘并核对后采用。</p>
+        {figureBatch && <p className="paper-figure-progress" role="status">{figureBatch.running ? `配图补齐中：完成 ${figureBatch.done}/${figureBatch.total}，失败 ${figureBatch.failed}${figureBatch.current ? `，正在处理：${figureBatch.current}` : ''}。可关闭页面，服务端会继续处理。` : figureBatch.total ? `配图补齐结束：成功 ${figureBatch.done} 题，失败 ${figureBatch.failed} 题。${figureBatch.errors.length ? `失败原因：${figureBatch.errors.join('；')}` : ''}` : '所有题目的配图都已就绪。'}</p>}
+        {incompletePaper && <p className="alert" role="alert">所选题目存在已知的小问遗漏，请在下方补全题干后导出。</p>}
         {paperRecords.map(r => <input key={r.jobId} type="hidden" name="job" value={r.jobId} />)}
       </form>}
       {message && <p className="success" role="status">{message}</p>}{error && <p className="alert" role="alert">{error}</p>}
-      {!records.length ? <div className="panel empty short"><h3>还没有确认的错题</h3><p>在“录入分析”中核对并确认后，题目会出现在这里。</p></div> : <div className="library-grid">{!filteredRecords.length && <p>没有匹配的错题，请更换知识分类。</p>}{filteredRecords.map(r => { const j=jobs.find(x => x.id === r.jobId); const first=j?.imageIds[0]; const chosen=paperIds.includes(r.jobId); return <article className={`library-entry${chosen ? ' paper-selected' : ''}`} key={r.jobId}>
-        <div className="paper-choice"><label><input type="checkbox" checked={chosen} aria-label={`选择题干：${j?.result?.analysis.title || '错题'}`} onChange={e => setPaperIds(ids => e.target.checked ? [...ids,r.jobId] : ids.filter(id => id !== r.jobId))} />导出题干</label><select aria-label={`题目版式：${j?.result?.analysis.title || '错题'}`} form="paper-export" name={`layout-${r.jobId}`} disabled={!chosen} value={paperLayouts[r.jobId] || 'long'} onChange={e => setPaperLayouts(values => ({...values,[r.jobId]:e.target.value}))}><option value="blank">填空题 · 每页 3 题</option><option value="long">简答 / 材料题 · 每页 1 题</option></select></div>
+      {!records.length ? <div className="panel empty short"><h3>还没有确认的错题</h3><p>在“录入分析”中核对并确认后，题目会出现在这里。</p></div> : <div className="library-grid">{!filteredRecords.length && <p>没有匹配的错题，请调整搜索词或筛选条件。</p>}{filteredRecords.map(r => { const j=jobs.find(x => x.id === r.jobId); const first=j?.imageIds[0]; const chosen=paperIds.includes(r.jobId); return <article className={`library-entry${chosen ? ' paper-selected' : ''}`} key={r.jobId}>
+        <div className="paper-choice"><label><input type="checkbox" checked={chosen} aria-label={`选择题干：${j?.result?.analysis.title || '错题'}`} onChange={e => setPaperIds(ids => e.target.checked ? [...ids,r.jobId] : ids.filter(id => id !== r.jobId))} />导出题干</label><label className="difficulty-choice">难度<select aria-label={`修改难度：${j?.result?.analysis.title || '错题'}`} disabled={busy} value={r.difficulty || 'medium'} onChange={e=>void changeDifficulty(r,e.target.value as Difficulty)}>{difficultyLevels.map(level=><option value={level.id} key={level.id}>{level.name}</option>)}</select></label><select aria-label={`题目版式：${j?.result?.analysis.title || '错题'}`} form="paper-export" name={`layout-${r.jobId}`} disabled={!chosen} value={paperLayouts[r.jobId] || 'long'} onChange={e => setPaperLayouts(values => ({...values,[r.jobId]:e.target.value}))}><option value="blank">填空题 · 每页 3 题</option><option value="long">简答 / 材料题 · 每页 1 题</option></select></div>
         <button className="library-card" onClick={() => openRecord(r)}>{first && <img src={imageUrl(first)} alt="错题原图缩略图" />}<div><span className="category-pill">{categoryName(r.primaryCategory)}</span><h2>{j?.result?.analysis.title || '错题'}</h2><p>{r.labels.length ? r.labels.map(x => x.name).join(' · ') : '未标记错因'}</p><small>{new Date(r.updatedAt).toLocaleDateString('zh-CN')} · 查看原图与分析 →</small></div></button>
         {chosen && <div className="paper-review"><label className="paper-editor">核对题干<textarea form="paper-export" name={`question-${r.jobId}`} required maxLength={20000} rows={5} value={paperTexts[r.jobId] ?? j?.result?.analysis.recognizedQuestion ?? ''} onChange={e => {setPaperTexts(values => ({...values,[r.jobId]:e.target.value}));setPaperTextVersions(values=>({...values,[r.jobId]:values[r.jobId] ?? j?.review?.version ?? 0}));}} /><small>保留填空横线及全部小问；未点击保存的修改只用于本次导出。</small></label>{j?.result && <><QuestionCompletenessNotice analysis={{...j.result.analysis,recognizedQuestion:paperTexts[r.jobId] ?? j.result.analysis.recognizedQuestion}} expectedCount={j.review?.expectedCount} manuallyVerified={!!j.review?.manuallyVerified && (paperTexts[r.jobId] ?? j.result.analysis.recognizedQuestion).trim() === j.result.analysis.recognizedQuestion.trim()} /><button disabled={busy || !((paperTexts[r.jobId] ?? j.result.analysis.recognizedQuestion).trim())} onClick={() => savePaperQuestion(j)}>保存题干到题库</button></>}</div>}
-        {chosen && j && <FigureEditor job={j} onBusyChange={value=>setFigureBusy(v=>({...v,[j.id]:value}))}/>}
+        {chosen && j && <FigureEditor job={j} question={paperTexts[j.id] ?? j.result?.analysis.recognizedQuestion ?? ''} onBusyChange={value=>setFigureBusy(v=>({...v,[j.id]:value}))}/>}
         <div className="library-actions"><a href={`/api/export?job=${encodeURIComponent(r.jobId)}`} target="_blank" rel="noopener noreferrer">导出 PDF</a><button disabled={busy} className="delete-button" onClick={() => deleteRecord(r)}>删除</button></div></article>; })}</div>}
     </section>}
     {tab === 'stats' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">只统计已确认错题</p><h1>错题统计</h1><p>主知识分类每题计一次；多项错因分别计数。</p></div><b>{stats.total}</b></div><div className="stats-grid"><article className="panel stat-card"><div className="panel-heading"><h2>知识分类</h2><span>按主分类</span></div><Bars rows={stats.knowledge} total={stats.total} /></article><article className="panel stat-card"><div className="panel-heading"><h2>错误原因</h2><span>多标签独立计数</span></div><Bars rows={stats.errors} total={stats.total} /></article></div></section>}

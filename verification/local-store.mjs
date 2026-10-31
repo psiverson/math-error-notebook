@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import { normalizeReview, normalizeReviewAnalysis, stableImageGroup } from '../lib/analysis-review.mjs';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 import { defaultKnowledgeCategories, KNOWLEDGE_CATEGORY_SEED_VERSION } from '../lib/knowledge-categories.mjs';
+import { inferDifficulty, isDifficulty } from '../lib/difficulty.mjs';
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Keep the old import working for callers that need the default catalog.
@@ -54,7 +55,7 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS analysis_reviews (image_group TEXT PRIMARY KEY, source_job_id TEXT NOT NULL, analysis_json TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>=1), expected_count INTEGER CHECK(expected_count BETWEEN 0 AND 30), manually_verified INTEGER NOT NULL CHECK(manually_verified IN (0,1)));
       CREATE TABLE IF NOT EXISTS error_labels (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, definition TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS knowledge_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, definition TEXT NOT NULL, built_in INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL, name_key TEXT NOT NULL UNIQUE);
-      CREATE TABLE IF NOT EXISTS confirmed_problems (job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, primary_category TEXT NOT NULL, confirmed_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS confirmed_problems (job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, primary_category TEXT NOT NULL, confirmed_at TEXT NOT NULL, updated_at TEXT NOT NULL, difficulty TEXT NOT NULL DEFAULT 'medium');
       CREATE TABLE IF NOT EXISTS problem_related_categories (job_id TEXT NOT NULL REFERENCES confirmed_problems(job_id) ON DELETE CASCADE, category_id TEXT NOT NULL, PRIMARY KEY(job_id, category_id));
       CREATE TABLE IF NOT EXISTS problem_error_labels (job_id TEXT NOT NULL REFERENCES confirmed_problems(job_id) ON DELETE CASCADE, label_id TEXT NOT NULL REFERENCES error_labels(id), PRIMARY KEY(job_id, label_id));
       CREATE TABLE IF NOT EXISTS import_batches (id TEXT PRIMARY KEY, source_image_ids TEXT NOT NULL, candidates_json TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, note TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, job_ids TEXT NOT NULL DEFAULT '[]');
@@ -72,6 +73,7 @@ export class LocalStore {
     }
     if (!this.db.prepare("SELECT 1 FROM meta WHERE key='legacy_imported'").get()) this.importLegacy();
     this.state = this.readState();
+    this.migrateDifficulty();
     for (const job of this.state.jobs) if (['queued','running'].includes(job.status)) { job.status = 'failed'; job.message = '程序已重启，本次分析中断。可重新选择图片并重试。'; }
     this.save();
   }
@@ -133,6 +135,22 @@ export class LocalStore {
       this.db.exec('ALTER TABLE analysis_reviews_source_history_migration RENAME TO analysis_reviews');
       for (const object of schemaObjects) this.db.exec(object.sql);
     }).immediate();
+  }
+  migrateDifficulty() {
+    const columns = this.db.prepare('PRAGMA table_info(confirmed_problems)').all();
+    if (!columns.some(column => column.name === 'difficulty')) this.db.exec("ALTER TABLE confirmed_problems ADD COLUMN difficulty TEXT NOT NULL DEFAULT 'medium'");
+    if (this.db.prepare("SELECT 1 FROM meta WHERE key='difficulty_rule_v1'").get()) return;
+    const rows = this.db.prepare('SELECT job_id FROM confirmed_problems').all();
+    const update = this.db.prepare('UPDATE confirmed_problems SET difficulty=? WHERE job_id=?');
+    this.db.transaction(() => {
+      for (const { job_id } of rows) {
+        const job = this.effectiveJob(job_id);
+        const analysis = job.result?.analysis;
+        if (!analysis) continue;
+        update.run(inferDifficulty(analysis), job_id);
+      }
+      this.db.prepare("INSERT INTO meta(key,value) VALUES('difficulty_rule_v1',?)").run(new Date().toISOString());
+    })();
   }
   deleteJob(jobId) {
     if (typeof jobId !== 'string' || !idPattern.test(jobId)) throw new Error('分析记录编号无效');
@@ -299,6 +317,7 @@ export class LocalStore {
     const categoryIds = new Set(this.categories().map(x => x.id)); if (!categoryIds.has(primaryCategory)) throw new Error('请选择主知识分类');
     relatedCategories = [...new Set(relatedCategories || [])].filter(id => id !== primaryCategory); if (relatedCategories.some(id => !categoryIds.has(id))) throw new Error('关联知识分类无效');
     labelIds = [...new Set(labelIds || [])]; const validLabels = new Set(this.labels().map(x => x.id)); if (labelIds.some(id => !validLabels.has(id))) throw new Error('错因标签无效');
+    const difficulty = inferDifficulty(job.result.analysis);
     const now = new Date().toISOString();
     this.db.transaction(() => {
       // Image order does not create a new problem. Keep every analysis, but only
@@ -309,7 +328,7 @@ export class LocalStore {
       for (const candidate of previous) {
         if (stableImageGroup(JSON.parse(candidate.image_ids)) === imageGroup) removeConfirmation.run(candidate.id);
       }
-      this.db.prepare('INSERT INTO confirmed_problems VALUES(?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET primary_category=excluded.primary_category,updated_at=excluded.updated_at').run(jobId, primaryCategory, now, now);
+      this.db.prepare('INSERT INTO confirmed_problems(job_id,primary_category,confirmed_at,updated_at,difficulty) VALUES(?,?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET primary_category=excluded.primary_category,updated_at=excluded.updated_at').run(jobId, primaryCategory, now, now, difficulty);
       this.db.prepare('DELETE FROM problem_related_categories WHERE job_id=?').run(jobId); this.db.prepare('DELETE FROM problem_error_labels WHERE job_id=?').run(jobId);
       const related = this.db.prepare('INSERT INTO problem_related_categories VALUES(?,?)'), error = this.db.prepare('INSERT INTO problem_error_labels VALUES(?,?)');
       relatedCategories.forEach(id => related.run(jobId, id)); labelIds.forEach(id => error.run(jobId, id));
@@ -319,11 +338,17 @@ export class LocalStore {
     if (!this.state.jobs.some(job => job.id === jobId)) throw new Error('分析记录不存在');
     this.db.prepare('DELETE FROM confirmed_problems WHERE job_id=?').run(jobId);
   }
+  updateDifficulty(jobId, difficulty) {
+    if (typeof jobId !== 'string' || !this.db.prepare('SELECT 1 FROM confirmed_problems WHERE job_id=?').get(jobId)) throw new Error('错题不存在');
+    if (!isDifficulty(difficulty)) throw new Error('难度选项无效');
+    this.db.prepare('UPDATE confirmed_problems SET difficulty=?,updated_at=? WHERE job_id=?').run(difficulty, new Date().toISOString(), jobId);
+    return this.record(jobId);
+  }
   record(jobId) { return this.records().find(x => x.jobId === jobId) || null; }
   records() {
     const related = this.db.prepare('SELECT category_id FROM problem_related_categories WHERE job_id=? ORDER BY category_id');
     const labels = this.db.prepare('SELECT l.id,l.name FROM problem_error_labels p JOIN error_labels l ON l.id=p.label_id WHERE p.job_id=? ORDER BY l.sort_order,l.name');
-    return this.db.prepare('SELECT * FROM confirmed_problems ORDER BY confirmed_at DESC').all().map(row => ({ jobId: row.job_id, primaryCategory: row.primary_category, relatedCategories: related.all(row.job_id).map(x => x.category_id), labels: labels.all(row.job_id), confirmedAt: row.confirmed_at, updatedAt: row.updated_at }));
+    return this.db.prepare('SELECT job_id,primary_category,confirmed_at,updated_at,difficulty FROM confirmed_problems ORDER BY confirmed_at DESC').all().map(row => ({ jobId: row.job_id, primaryCategory: row.primary_category, relatedCategories: related.all(row.job_id).map(x => x.category_id), labels: labels.all(row.job_id), difficulty: row.difficulty, confirmedAt: row.confirmed_at, updatedAt: row.updated_at }));
   }
   overview() {
     const categories = this.categories(), records = this.records(), categoryCounts = new Map(categories.map(x => [x.id, 0])), errorCounts = new Map();

@@ -7,12 +7,15 @@ import { checkLocalRequest } from '../../../verification/local-store.mjs';
 import { cropBytes, drawingSvg, figureData, figureStore } from '../../../lib/figures.mjs';
 import { redrawFigure } from '../../../verification/redraw.mjs';
 import { aiScheduler } from '../../../lib/ai-scheduler.mjs';
+import { applyAnswerFigures, applyUploadedFigure, ensureAutomaticFigures, figureBatchStatus, startFigureBatch, stopFigureBatch } from '../../../lib/automatic-figures.mjs';
+import { answerLibraryWorkbench } from '../../../lib/answer-library-workbench';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const active = new Set<string>();
 async function handleGET(request:Request) {
   try {
     checkLocalRequest(request);
+    if(new URL(request.url).searchParams.get('batch')==='1') return Response.json(figureBatchStatus(),{headers:{'Cache-Control':'no-store'}});
     const jobId=new URL(request.url).searchParams.get('job');
     if(!jobId || !workbench.store.state.jobs.some(j=>j.id===jobId)) throw new Error('题目不存在');
     const figures=figureStore(workbench.store).get(jobId);
@@ -23,10 +26,41 @@ async function handlePOST(request:Request) {
   let temp:string|undefined; let activeId:string|undefined;
   try {
     checkLocalRequest(request);
+    if((request.headers.get('content-type')||'').startsWith('multipart/form-data')) {
+      if(Number(request.headers.get('content-length')||0)>8*1024*1024)throw new Error('配图文件过大');
+      const form=await request.formData();
+      const jobId=form.get('job'), file=form.get('figure');
+      if(typeof jobId!=='string'||!jobId)throw new Error('请选择题目');
+      if(!(file instanceof File)||!file.type.startsWith('image/')||!file.size||file.size>8*1024*1024)throw new Error('请选择 8MB 以内的图片');
+      const job=workbench.store.state.jobs.find(j=>j.id===jobId);
+      if(!job?.result)throw new Error('题目不存在');
+      const question=workbench.store.effectiveJob(job).result!.analysis.recognizedQuestion;
+      const data=await applyUploadedFigure(workbench.store,job,question,Buffer.from(await file.arrayBuffer()));
+      return Response.json({...data,previews:await Promise.all(data.figures.map((f:Parameters<typeof figureData>[1])=>figureData(workbench.store,f)))});
+    }
     if(Number(request.headers.get('content-length')||0)>1024*1024)throw new Error('配图数据过大');
     const body=await request.json();
+    if(body.action==='batch') {
+      if(body.jobId)throw new Error('批量补齐不需要指定题目');
+      const provider=body.provider;
+      if(provider && !['codex','qwen','minimax'].includes(provider))throw new Error('配图通道无效');
+      return Response.json(startFigureBatch(workbench.store,{provider,answerStore:answerLibraryWorkbench.store}));
+    }
+    if(body.action==='stop') return Response.json(stopFigureBatch());
     const job=workbench.store.state.jobs.find(j=>j.id===body.jobId);
     if(!job?.result)throw new Error('题目不存在');
+    if(body.action==='automatic') {
+      const question=body.question ?? workbench.store.effectiveJob(job).result!.analysis.recognizedQuestion;
+      if(typeof question!=='string' || !question.trim() || question.length>20000)throw new Error('题干无效');
+      const data=await ensureAutomaticFigures(workbench.store,job,question,{force:body.force===true,answerStore:answerLibraryWorkbench.store});
+      return Response.json({...data,previews:await Promise.all(data.figures.map((f:Parameters<typeof figureData>[1])=>figureData(workbench.store,f)))});
+    }
+    if(body.action==='answer') {
+      const question=body.question ?? workbench.store.effectiveJob(job).result!.analysis.recognizedQuestion;
+      if(typeof question!=='string' || !question.trim() || question.length>20000)throw new Error('题干无效');
+      const data=await applyAnswerFigures(workbench.store,job,question,answerLibraryWorkbench.store);
+      return Response.json({...data,previews:await Promise.all(data.figures.map((f:Parameters<typeof figureData>[1])=>figureData(workbench.store,f)))});
+    }
     if(body.action==='save') {
       const figures=figureStore(workbench.store).save(job.id,body.figures);
       return Response.json({figures,previews:await Promise.all(figures.map(f=>figureData(workbench.store,f)))});

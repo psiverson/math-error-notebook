@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -164,6 +164,12 @@ test('MiniMax is persisted as the selected provider in analysis, grading and tea
 
 test('analysis, cutting and figure redraw route MiniMax directly without Codex, Qwen, network or config access', () => {
   const url = name => new URL(`./${name}.mjs`, import.meta.url).href;
+  const workspace = mkdtempSync(path.join(tmpdir(), 'minimax-workflow-'));
+  const geometry = path.join(workspace, 'geometry.png');
+  writeFileSync(geometry, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  ));
   const script = `
     import assert from 'node:assert/strict';
     import { mock } from 'node:test';
@@ -196,9 +202,13 @@ test('analysis, cutting and figure redraw route MiniMax directly without Codex, 
     const cut = await segmentQuestions({ images: [{ id: 'one', path: 'one.png' }, { id: 'two', path: 'two.png' }], provider: 'minimax', model: 'MiniMax-M3', effort: 'thinking' });
     assert.equal(cut.length, 1); assert.deepEqual(cut[0].parts.map(part => part.imageId), ['one', 'two']); assert.deepEqual(calls[1].images, ['one.png', 'two.png']); assert.match(calls[1].prompt, /全部小问属于一个候选题/);
     const { redrawFigure } = await import(${JSON.stringify(url('redraw'))});
-    const redrawn = await redrawFigure('geometry.png', 'MiniMax-M3', 'thinking', 'DE∥BC', 'minimax');
-    assert.deepEqual(redrawn.elements, []); assert.match(redrawn.notes, /待核对/); assert.deepEqual(calls[2].images, ['geometry.png']); assert.equal(calls[2].timeout, 180000); assert.match(calls[2].system, /不添加解题辅助线/);
+    const redrawn = await redrawFigure(${JSON.stringify(geometry)}, 'MiniMax-M3', 'thinking', 'DE∥BC', 'minimax');
+    assert.deepEqual(redrawn.elements, []); assert.match(redrawn.notes, /待核对/); assert.equal(calls[2].images.length, 1); assert.match(calls[2].images[0], /\.jpg$/); assert.equal(calls[2].timeout, 300000); assert.match(calls[2].system, /不添加解题辅助线/);
     assert.equal(calls.length, 3);
   `;
-  execFileSync(process.execPath, ['--experimental-test-module-mocks', '--input-type=module', '--eval', script], { cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), timeout: 15000, windowsHide: true, stdio: 'pipe' });
+  try {
+    execFileSync(process.execPath, ['--experimental-test-module-mocks', '--input-type=module', '--eval', script], { cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), timeout: 15000, windowsHide: true, stdio: 'pipe' });
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });

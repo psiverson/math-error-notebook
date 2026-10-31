@@ -76,6 +76,10 @@ async function handlePOST(request: Request) {
       workbench.store.unconfirmJob(body.jobId);
       return Response.json(workbench.store.overview());
     }
+    if (body.action === 'update-difficulty') {
+      if (typeof body.jobId !== 'string' || typeof body.difficulty !== 'string') throw new Error('难度参数无效');
+      return Response.json({ record: workbench.store.updateDifficulty(body.jobId, body.difficulty), ...workbench.store.overview() });
+    }
     if (body.action === 'add-category') {
       if (typeof body.name !== 'string' || typeof body.definition !== 'string') throw new Error('分类参数无效');
       return Response.json({ category: workbench.store.addCategory(body.name, body.definition), ...workbench.store.overview() });
