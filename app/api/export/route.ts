@@ -5,6 +5,7 @@ import { workbench } from '../../../lib/workbench';
 import { knowledgeTags } from '../../../lib/knowledge-tags.mjs';
 import { exportHtml } from '../../../lib/export-html';
 import { paperHtml, type PaperQuestion } from '../../../lib/paper-html';
+import { printFigureData } from '../../../lib/print-figure.mjs';
 import { figureData, figureStore } from '../../../lib/figures.mjs';
 import { ensureAutomaticFigures } from '../../../lib/automatic-figures.mjs';
 import { answerLibraryWorkbench } from '../../../lib/answer-library-workbench';
@@ -18,7 +19,7 @@ function fontCss() {
 }
 async function questionFigures(job:Job,text:string) {
   const clean = await ensureAutomaticFigures(workbench.store,job,text,{answerStore:answerLibraryWorkbench.store});
-  return Promise.all(clean.figures.map((figure:Parameters<typeof figureData>[1])=>figureData(workbench.store,figure)));
+  return Promise.all(clean.figures.map(async (figure:Parameters<typeof figureData>[1])=>printFigureData(await figureData(workbench.store,figure))));
 }
 async function savedQuestionFigures(job:Job) {
   const saved = figureStore(workbench.store).get(job.id);
@@ -61,7 +62,7 @@ async function handlePOST(request:Request) {
       const record = records.find(r=>r.jobId===id)!;
       const name = (id:string)=>categories.find(c=>c.id===id)?.name || '';
       const knowledge = form.get('knowledge')==='1' ? knowledgeTags(name(record.primaryCategory),record.relatedCategories.map(name)) : [];
-      return {text,layout,figures,knowledge};
+      return {text,title:job.result?.analysis.title || '来源未注明',layout,figures,knowledge};
     }));
     return new Response(paperHtml(questions,fontCss()),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   } catch(error) { return new Response(error instanceof Error ? error.message : '组卷失败',{status:400}); }

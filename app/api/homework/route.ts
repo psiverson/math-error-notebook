@@ -1,3 +1,4 @@
+import { compactPhoto } from '../../../lib/photo-storage.mjs';
 import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { homeworkWorkbench } from '../../../lib/homework-workbench';
 import { connection } from '../../../lib/workbench';
@@ -35,7 +36,7 @@ async function handlePOST(request: Request) {
       const prepared = [];
       for (const file of files) {
         if (!(file instanceof File) || !file.size || file.size > 20 * 1024 * 1024) throw new Error('每张图片需不超过20MB');
-        const bytes = Buffer.from(await file.arrayBuffer()); imageMime(bytes); prepared.push({ file, bytes });
+        const bytes = await compactPhoto(Buffer.from(await file.arrayBuffer())); imageMime(bytes); prepared.push({ file, bytes });
       }
       return Response.json({ images: prepared.map(({ file, bytes }) => store.addImage(String(role), file.name, bytes)) });
     }

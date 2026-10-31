@@ -1,3 +1,4 @@
+import * as photoStorage from '../lib/photo-storage.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
@@ -237,6 +238,7 @@ function routeFor(store, queue, connection) {
     if (name.endsWith('homework-workbench')) return { homeworkWorkbench: { store, queue } };
     if (name.endsWith('/workbench')) return { connection };
     if (name.endsWith('local-store.mjs')) return { checkLocalRequest: () => {}, imageMime: () => 'image/png' };
+    if (name === '../../../lib/photo-storage.mjs') return photoStorage;
     throw new Error(`unexpected route dependency: ${name}`);
   }, Response, Request, Uint8Array, URL, Buffer, File });
   return exports;

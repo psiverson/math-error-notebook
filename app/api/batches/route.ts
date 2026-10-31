@@ -1,3 +1,4 @@
+import { compactPhoto } from '../../../lib/photo-storage.mjs';
 import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { workbench, connection, runQueue, analysisQueueStatus } from '../../../lib/workbench';
 import { runBatchQueue } from '../../../lib/batch-workbench';
@@ -26,7 +27,7 @@ async function handlePOST(request:Request) {
       const selected=available.models.find(item=>item.model===model);if(!selected?.supportedReasoningEfforts.some(item=>item.reasoningEffort===effort))throw new Error('当前模型与思考深度不可用');
       const added:Upload[]=[];
       try{
-        for(const entry of files){const file=entry as File;added.push(workbench.store.addImage(file.name,Buffer.from(await file.arrayBuffer())));}
+        for(const entry of files){const file=entry as File;added.push(workbench.store.addImage(file.name,await compactPhoto(Buffer.from(await file.arrayBuffer()))));}
         const batch=createBatch(workbench.store,{sourceImageIds:added.map(image=>image.id),provider,model,effort,note});void runBatchQueue().catch((error:unknown)=>console.error('批量切题调度失败',error));return Response.json({batch},{status:202});
       }catch(error){for(const image of added){try{workbench.store.deleteImage(image.id);}catch{}}throw error;}
     }

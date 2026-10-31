@@ -1,3 +1,4 @@
+import { compactPhoto } from '../../../lib/photo-storage.mjs';
 import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { readFileSync } from 'node:fs';
 import { workbench, connection, runQueue, analysisQueueStatus } from '../../../lib/workbench';
@@ -31,7 +32,7 @@ async function handlePOST(request: Request) {
       try {
         for (const entry of files) {
           const file = entry as File;
-          added.push(workbench.store.addImage(file.name, Buffer.from(await file.arrayBuffer())));
+          added.push(workbench.store.addImage(file.name, await compactPhoto(Buffer.from(await file.arrayBuffer()))));
         }
       } catch (error) {
         added.forEach(i => workbench.store.deleteImage(i.id));
