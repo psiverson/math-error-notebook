@@ -112,7 +112,7 @@ export class LocalStore {
     unlinkSync(this.imagePath(id)); this.db.prepare('DELETE FROM images WHERE id=?').run(id); this.state.images = this.state.images.filter(i => i.id !== id);
   }
   addJob({ imageIds, model, effort, note, provider='codex' }) {
-    if(!['codex','qwen','minimax'].includes(provider))throw new Error('分析通道无效');
+    if(!['codex','qwen','minimax','magpie'].includes(provider))throw new Error('分析通道无效');
     if (!Array.isArray(imageIds) || !imageIds.length || imageIds.length > 5 || imageIds.some(id => typeof id !== 'string')) throw new Error('请选择1至5张图片');
     imageIds = [...new Set(imageIds)]; imageIds.forEach(id => this.getImage(id));
     const job = { id: randomUUID(), provider, imageIds, model, effort, note, createdAt: new Date().toISOString(), status: 'queued', message: '等待分析', result: null };

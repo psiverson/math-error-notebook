@@ -3,6 +3,7 @@ import { CodexClient } from './codex-client.mjs';
 import { runCodexTurn } from './codex-turn.mjs';
 import { qwenJson } from './qwen.mjs';
 import { minimaxJson } from './minimax.mjs';
+import { magpieJson } from './magpie.mjs';
 import { cleanSolutionFigures } from '../lib/solution-figures.mjs';
 
 const object = properties => ({ type:'object', properties, required:Object.keys(properties), additionalProperties:false });
@@ -50,8 +51,8 @@ export async function generateSolutionFigures({
   if (typeof solution !== 'string' || !solution.trim() || solution.length > 30000) throw new Error('满分解答为空，无法生成过程图');
   const prompt = solutionFigurePrompt(question, solution);
   let data;
-  if (provider === 'qwen' || provider === 'minimax') {
-    const remote = dependencies.remote || (provider === 'minimax' ? minimaxJson : qwenJson);
+  if (provider === 'qwen' || provider === 'minimax' || provider === 'magpie') {
+    const remote = dependencies.remote || (provider === 'magpie' ? magpieJson : provider === 'minimax' ? minimaxJson : qwenJson);
     data = (await remote({ images, model, effort, system, prompt, schema:solutionFigureSchema, timeout:180000, maxOutputTokens:16000 })).data;
   } else {
     if (provider !== 'codex') throw new Error('过程图生成通道无效');

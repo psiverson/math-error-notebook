@@ -44,7 +44,7 @@ async function handlePOST(request:Request) {
       const jobIds=body.jobIds;
       if(!Array.isArray(jobIds)||!jobIds.length||jobIds.length>200||new Set(jobIds).size!==jobIds.length||jobIds.some((id:unknown)=>typeof id!=='string'||!id||id.length>100))throw new Error('请选择 1–200 道不同的题目后再补齐配图');
       const provider=body.provider;
-      if(provider && !['codex','qwen','minimax'].includes(provider))throw new Error('配图通道无效');
+      if(provider && !['codex','qwen','minimax','magpie'].includes(provider))throw new Error('配图通道无效');
       const placeholders=jobIds.map(()=>'?').join(',');
       const confirmed=new Set<string>();
       for(const row of workbench.store.db.prepare(`SELECT job_id FROM confirmed_problems WHERE job_id IN (${placeholders})`).all(...jobIds) as {job_id:string}[])confirmed.add(row.job_id);

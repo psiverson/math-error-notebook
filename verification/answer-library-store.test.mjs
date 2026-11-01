@@ -204,7 +204,7 @@ test('invalid bulk settings and a database write failure leave the whole queue u
   const { store, db, enqueue } = fixture(t);
   enqueue('atomic-first'); const second = enqueue('atomic-second');
   const before = answerSnapshot(db), target = { provider: 'qwen', model: 'qwen-after', effort: 'thinking' };
-  for (const invalid of [{ ...target, provider: 'unknown' }, { ...target, provider: 1 }, { ...target, model: '' }, { ...target, model: '   ' }, { ...target, model: 1 }, { ...target, model: 'x'.repeat(151) }, { ...target, effort: '' }, { ...target, effort: '   ' }, { ...target, effort: 1 }, { ...target, effort: 'x'.repeat(31) }]) {
+  for (const invalid of [{ ...target, provider: 'unknown' }, { ...target, provider: 1 }, { ...target, model: '' }, { ...target, model: '   ' }, { ...target, model: 1 }, { ...target, model: 'x'.repeat(201) }, { ...target, effort: '' }, { ...target, effort: '   ' }, { ...target, effort: 1 }, { ...target, effort: 'x'.repeat(31) }]) {
     assert.throws(() => store.changeQueuedModel(invalid), /参数无效/);
     assert.deepEqual(answerSnapshot(db), before);
   }

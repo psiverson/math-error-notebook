@@ -5,6 +5,7 @@ import { runCodexTurn } from './codex-turn.mjs';
 import { knowledgeCategories } from './local-store.mjs';
 import { qwenJson, validateOutput } from './qwen.mjs';
 import { minimaxJson } from './minimax.mjs';
+import { magpieJson } from './magpie.mjs';
 import { validateGradingTeacherAnswers, validateGradingReferenceResolution } from '../lib/homework-grading.mjs';
 
 export const labels = [
@@ -77,12 +78,13 @@ export async function analyze({ images, note = '', existingLabels, existingCateg
     if (data.referenceProblemId && !references.some(answer=>answer.id===data.referenceProblemId)) throw new Error('分析引用了本次匹配以外的教师答案');
     return {referenceSource:data.referenceProblemId ? 'library' : 'model',referenceResolution:resolution};
   };
-  if(provider==='qwen'||provider==='minimax') {
-    onProgress(provider==='minimax'?'MiniMax 正在分析图片':'千问正在分析图片');
-    const result=await (provider==='minimax'?(adapters.minimax || minimaxJson):(adapters.qwen || qwenJson))({images:allImages,model,effort,system:analysisSystem+'\n'+analysisRules,prompt,schema,onProgress,signal});
+  if(provider==='qwen'||provider==='minimax'||provider==='magpie') {
+    onProgress(provider==='magpie'?'Magpie 正在分析图片':provider==='minimax'?'MiniMax 正在分析图片':'千问正在分析图片');
+    const remote=provider==='magpie'?(adapters.magpie || magpieJson):provider==='minimax'?(adapters.minimax || minimaxJson):(adapters.qwen || qwenJson);
+    const result=await remote({images:allImages,model,effort,system:analysisSystem+'\n'+analysisRules,prompt,schema,onProgress,signal});
     signal?.throwIfAborted();
     const data=validateOutput(result.data,schema);
-    return {provider,model,requestedModel:model,effort,analyzedAt:new Date().toISOString(),usage:result.usage,analysis:data,...referenceResult(data)};
+    return {provider,model:provider==='magpie'&&result.model?result.model:model,requestedModel:model,effort,analyzedAt:new Date().toISOString(),usage:result.usage,analysis:data,...referenceResult(data)};
   }
   if(provider!=='codex')throw new Error('分析通道无效');
   const client = adapters.createClient ? adapters.createClient() : new CodexClient();

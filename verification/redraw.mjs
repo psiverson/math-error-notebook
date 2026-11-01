@@ -6,6 +6,7 @@ import { CodexClient } from './codex-client.mjs';
 import { runCodexTurn } from './codex-turn.mjs';
 import { qwenJson } from './qwen.mjs';
 import { minimaxJson } from './minimax.mjs';
+import { magpieJson } from './magpie.mjs';
 const object = properties => ({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const number={type:'number'}, string={type:'string'};
 const schema=object({notes:string,elements:{type:'array',items:object({type:{type:'string',enum:['line','ellipse','text','path']},x:number,y:number,x2:number,y2:number,rx:number,ry:number,text:string,d:string})}});
@@ -22,7 +23,7 @@ async function prepareImages(files) {
   return { files: prepared, cleanup: () => rm(temp, { recursive: true, force: true }) };
 }
 
-export async function redrawFigure(image, model, effort, question, provider='codex', automatic=false) {
+export async function redrawFigure(image, model, effort, question, provider='codex', automatic=false, adapters={}) {
   const source = Array.isArray(image) ? image : [image];
   const prepared = await prepareImages(source);
   const images = prepared.files;
@@ -31,7 +32,10 @@ export async function redrawFigure(image, model, effort, question, provider='cod
   const prompt=`依据裁剪原图重绘原题几何配图。白底黑线，坐标画布800×600，所有内容留在20至780、20至580内，保持原图拓扑、相对位置、点名、已给尺寸及角度。排除手写作答、订正和后来添加的辅助线；原题本身给定线条必须保留。不确定的元素不得猜测，在notes中列明；无法还原则elements为空。不要添加答案。每个元素所有字段必填，不使用的数值填0、字符串填空。line使用x,y,x2,y2；ellipse使用x,y,rx,ry；text使用x,y,text；path使用SVG路径d。题干仅供确认必要条件：${question}`;
   const instruction = automatic ? `从全部照片自动定位与指定题干对应的原始印刷配图，无需框选。忽略其他题目和解答。照片里常同时存在印刷原题配图和手写解答草图：只还原印刷的那一幅，判据是线条均匀无笔锋抖动、点名为印刷字体；手写草图线条有笔锋、标注是手写数字，一律不采用。即使印刷图上叠了手写笔迹，仍要还原其下方的印刷线条。不要因为手写草图也在同一位置就判定没有印刷配图。重复照片的相同图只保留一次，不同图和原题备用图分别保留。排除手写答案、尺寸、角度、订正和解题辅助线；保留原题印刷线条、标签及标记，不根据解题过程补画。不要把题干文字画入图中。每幅图只画该幅图上确实印刷的线条和点名：备用图通常只印出同样的基本三角形，不带其他图上的点、射线和标注，不得把别的图里的元素搬进本图。imageIndex为来源照片的零起始序号。notes只写结论，不超过200字；确认原题无配图时status=none且figures为空；原图缺失、遮挡、无法区分原始线条与手写辅助线、不能忠实还原时status=uncertain且figures为空，在notes说明原因；全部配图可还原时status=ready。每图使用独立800×600画布。以下裁剪说明仅指输出应只包含图形，输入是完整照片。\n${prompt}` : prompt;
   try {
-    if(provider==='qwen'||provider==='minimax')return (await (provider==='minimax'?minimaxJson:qwenJson)({images,model,effort,system,prompt:instruction,schema:outputSchema,timeout:300000,maxOutputTokens:65536})).data;
+    if(provider==='qwen'||provider==='minimax'||provider==='magpie'){
+      const remote=provider==='magpie'?(adapters.magpie || magpieJson):provider==='minimax'?(adapters.minimax || minimaxJson):(adapters.qwen || qwenJson);
+      return (await remote({images,model,effort,system,prompt:instruction,schema:outputSchema,timeout:300000,maxOutputTokens:65536})).data;
+    }
     if(provider!=='codex')throw new Error('重绘通道无效');
     const client=new CodexClient();
     try {

@@ -3,6 +3,7 @@ import { CodexClient } from './codex-client.mjs';
 import { runCodexTurn } from './codex-turn.mjs';
 import { qwenJson } from './qwen.mjs';
 import { minimaxJson } from './minimax.mjs';
+import { magpieJson } from './magpie.mjs';
 import { gradingSchema, autoGradingSchema, gradingSystemForSource, gradingPrompt, normalizeGrading, validateGradingTeacherAnswers, validateGradingReferenceResolution } from '../lib/homework-grading.mjs';
 
 function stoppedError() {
@@ -39,17 +40,17 @@ export async function gradeHomework({ studentImage, teacherImages = [], answerSo
   const system = gradingSystemForSource(answerSource);
   const normalize = raw => normalizeGrading(raw, { answerSource, teacherAnswers: references });
   const referenceResult = structured ? { answerSource, ...(resolution ? { referenceResolution: resolution } : {}) } : {};
-  if (provider === 'qwen' || provider === 'minimax') {
+  if (provider === 'qwen' || provider === 'minimax' || provider === 'magpie') {
     try {
       const target = structured && !references.length ? '独立核对手写作业' : '核对手写作业与教师答案';
-      onProgress(`${provider === 'minimax' ? 'MiniMax ' : '千问正在'}${provider === 'minimax' ? '正在' : ''}${target}`);
+      onProgress(`${provider === 'magpie' ? 'Magpie 正在' : provider === 'minimax' ? 'MiniMax 正在' : '千问正在'}${target}`);
       checkStopped();
-      const adapter = provider === 'minimax' ? (adapters.minimax || minimaxJson) : (adapters.qwen || qwenJson);
+      const adapter = provider === 'magpie' ? (adapters.magpie || magpieJson) : provider === 'minimax' ? (adapters.minimax || minimaxJson) : (adapters.qwen || qwenJson);
       const result = await adapter({ images, model, effort, system, prompt, schema, signal, onProgress });
       checkStopped();
       const grading = normalize(result.data);
       checkStopped();
-      return { provider, model, effort, analyzedAt: new Date().toISOString(), ...referenceResult, grading };
+      return { provider, model:provider === 'magpie' && result.model ? result.model : model, effort, analyzedAt: new Date().toISOString(), ...referenceResult, grading };
     } catch (error) {
       if (signal?.aborted || error?.name === 'AbortError') throw stoppedError();
       throw error;

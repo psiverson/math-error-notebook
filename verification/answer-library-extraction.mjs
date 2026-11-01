@@ -3,6 +3,7 @@ import { CodexClient } from './codex-client.mjs';
 import { runCodexTurn } from './codex-turn.mjs';
 import { qwenJson } from './qwen.mjs';
 import { minimaxJson } from './minimax.mjs';
+import { magpieJson } from './magpie.mjs';
 import { answerExtractionSchema, normalizeAnswerExtraction } from '../lib/answer-library-content.mjs';
 
 export { answerExtractionSchema, normalizeAnswerExtraction } from '../lib/answer-library-content.mjs';
@@ -50,10 +51,10 @@ export async function extractTeacherAnswers({ pages, provider, model, effort, no
   checkStopped();
   const originals = extractionPages(pages);
   const prompt = answerExtractionPrompt(originals, note, existingCategories);
-  if (provider === 'qwen' || provider === 'minimax') {
+  if (provider === 'qwen' || provider === 'minimax' || provider === 'magpie') {
     try {
-      onProgress(provider === 'minimax' ? 'MiniMax 正在提取教师参考答案原稿' : '千问正在提取教师参考答案原稿'); checkStopped();
-      const adapter = provider === 'minimax' ? (adapters.minimax || minimaxJson) : (adapters.qwen || qwenJson);
+      onProgress(provider === 'magpie' ? 'Magpie 正在提取教师参考答案原稿' : provider === 'minimax' ? 'MiniMax 正在提取教师参考答案原稿' : '千问正在提取教师参考答案原稿'); checkStopped();
+      const adapter = provider === 'magpie' ? (adapters.magpie || magpieJson) : provider === 'minimax' ? (adapters.minimax || minimaxJson) : (adapters.qwen || qwenJson);
       const result = await adapter({ images: originals.map(page => page.path), model, effort, system: `${answerExtractionSystem}\n${answerExtractionRules}`, prompt, schema: answerExtractionSchema, signal, onProgress });
       checkStopped();
       const content = normalizeAnswerExtraction(result.data, originals); checkStopped(); return content;

@@ -3,6 +3,7 @@ import { CodexClient } from './codex-client.mjs';
 import { runCodexTurn } from './codex-turn.mjs';
 import { qwenJson } from './qwen.mjs';
 import { minimaxJson } from './minimax.mjs';
+import { magpieJson } from './magpie.mjs';
 import {
   homeworkQuestionExtractionSchema, homeworkQuestionVerificationSchema,
   normalizeHomeworkQuestions, isReliableHomeworkQuestion, homeworkMatchCandidates,
@@ -65,8 +66,8 @@ function matchingRunner({ provider, model, effort, images, signal, onProgress },
   return {
     async run({ label, schema, rules, prompt, textOnly = false }) {
       checkStopped(signal); progress(label); checkStopped(signal);
-      if (provider === 'qwen' || provider === 'minimax') {
-        const adapter = provider === 'qwen' ? (adapters.qwen || qwenJson) : (adapters.minimax || minimaxJson);
+      if (provider === 'qwen' || provider === 'minimax' || provider === 'magpie') {
+        const adapter = provider === 'magpie' ? (adapters.magpie || magpieJson) : provider === 'qwen' ? (adapters.qwen || qwenJson) : (adapters.minimax || minimaxJson);
         const result = await wait(() => adapter({ images: textOnly ? [] : images, model, effort, system: `${homeworkMatchSystem}\n${rules}`, prompt, schema, signal, onProgress: progress }));
         return result.data;
       }
@@ -113,7 +114,7 @@ export async function matchHomeworkAnswers({ studentImage = '', studentImages = 
   if (!Array.isArray(studentImages)) throw new Error('学生作业图片格式无效');
   const images = studentImages.length ? studentImages : [studentImage];
   if (!Array.isArray(images) || !images.length || images.length > 5 || images.some(image => typeof image !== 'string' || !image.trim() || image.length > 32768 || image.includes('\0'))) throw new Error('请添加1至5张有效的学生作业图片');
-  if (!['codex', 'qwen', 'minimax'].includes(provider) || typeof model !== 'string' || !model.trim() || model.length > 150 || typeof effort !== 'string' || !effort || effort.length > 30) throw new Error('自动查库模型参数无效');
+  if (!['codex', 'qwen', 'minimax', 'magpie'].includes(provider) || typeof model !== 'string' || !model.trim() || model.length > 200 || typeof effort !== 'string' || !effort || effort.length > 30) throw new Error('自动查库模型参数无效');
   if (typeof note !== 'string' || note.length > 8000 || note.includes('\0')) throw new Error('自动查库补充资料无效或过长');
   let library;
   try { library = homeworkMatchCandidates(candidates); } catch(error) { const fallback = lookupFailureResolution(error,signal); if(fallback)return fallback; throw error; }
