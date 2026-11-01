@@ -103,6 +103,103 @@ test('server batch covers every confirmed problem and skips the ones already don
   assert.equal(startFigureBatch(store,{generate}).total,0);
 });
 
+test('server batch only processes the selected confirmed problems',async t=>{
+  const {store,job}=await fixture(t);
+  const other=store.addJob({imageIds:job.imageIds,model:'test',effort:'low',note:''});
+  const now=new Date().toISOString();
+  const resultJson=title=>JSON.stringify({analysis:{title,recognizedQuestion:'如图，求BD的长。'}});
+  store.db.prepare("UPDATE jobs SET status='completed',result_json=? WHERE id=?").run(resultJson('已选题目'),job.id);
+  store.db.prepare("UPDATE jobs SET status='completed',result_json=? WHERE id=?").run(resultJson('未选题目'),other.id);
+  const confirm=store.db.prepare("INSERT INTO confirmed_problems(job_id,primary_category,confirmed_at,updated_at,difficulty) VALUES(?,?,?,?,'medium')");
+  confirm.run(job.id,'cat',now,now);confirm.run(other.id,'cat',now,now);
+  store.state=store.readState();
+  const called=[];
+  const started=startFigureBatch(store,{jobIds:[job.id],generate:async(images,model,effort,question)=>{called.push(question);return result();}});
+  assert.equal(started.total,1);
+  while(figureBatchStatus().running)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(called.length,1);
+  assert.equal(figureBatchStatus().done,1);
+  assert.deepEqual(pendingFigureJobs(store,[job.id]),[]);
+  assert.deepEqual(pendingFigureJobs(store).map(item=>item.job.id),[other.id]);
+});
+
+test('server batch ignores a failed cache and uses the newly selected provider',async t=>{
+  const {store,job}=await fixture(t);
+  const now=new Date().toISOString();
+  store.db.prepare("UPDATE jobs SET status='completed',result_json=? WHERE id=?").run(JSON.stringify({analysis:{title:'失败后切换通道',recognizedQuestion:'如图，求BD的长。'}}),job.id);
+  store.db.prepare("INSERT INTO confirmed_problems(job_id,primary_category,confirmed_at,updated_at,difficulty) VALUES(?,?,?,?,'medium')").run(job.id,'cat',now,now);
+  store.state=store.readState();
+  await assert.rejects(ensureAutomaticFigures(store,job,'如图，求BD的长。',{generate:async()=>{throw new Error('旧通道额度不足');}}),/旧通道额度不足/);
+  const providers=[];
+  const started=startFigureBatch(store,{provider:'minimax',jobIds:[job.id],generate:async(images,model,effort,question,provider)=>{providers.push(provider);return result();}});
+  assert.equal(started.total,1);
+  while(figureBatchStatus().running)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(providers,['minimax']);
+  assert.equal(figureBatchStatus().done,1);
+  assert.equal(figureBatchStatus().failed,0);
+  assert.deepEqual(figureBatchStatus().items.map(item=>item.status),['completed']);
+  assert.doesNotMatch(store.db.prepare('SELECT notes FROM automatic_figures WHERE job_id=?').get(job.id).notes,/^失败：/);
+});
+
+test('server batch exposes queued, running, and completed item states',async t=>{
+  const {store,job}=await fixture(t);
+  const extra=[store.addJob({imageIds:job.imageIds,model:'test',effort:'low',note:''}),store.addJob({imageIds:job.imageIds,model:'test',effort:'low',note:''})];
+  const all=[job,...extra],now=new Date().toISOString();
+  const update=store.db.prepare("UPDATE jobs SET status='completed',result_json=? WHERE id=?");
+  const confirm=store.db.prepare("INSERT INTO confirmed_problems(job_id,primary_category,confirmed_at,updated_at,difficulty) VALUES(?,?,?,?,'medium')");
+  all.forEach((item,index)=>{
+    update.run(JSON.stringify({analysis:{title:`状态题${index+1}`,recognizedQuestion:'如图，求BD的长。'}}),item.id);
+    confirm.run(item.id,'cat',now,now);
+  });
+  store.state=store.readState();
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  let startedCalls=0,resolveStarted;
+  const twoStarted=new Promise(resolve=>{resolveStarted=resolve;});
+  startFigureBatch(store,{jobIds:all.map(item=>item.id),generate:async()=>{
+    startedCalls+=1;
+    if(startedCalls===2)resolveStarted();
+    await gate;
+    return result();
+  }});
+  await twoStarted;
+  assert.deepEqual(figureBatchStatus().items.map(item=>item.status),['running','running','queued']);
+  release();
+  while(figureBatchStatus().running)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(figureBatchStatus().items.map(item=>item.status),['completed','completed','completed']);
+});
+
+test('a forced batch supersedes an in-flight old channel without stale overwrite',async t=>{
+  const {store,job}=await fixture(t);
+  const now=new Date().toISOString();
+  const question='如图，求BD的长。';
+  store.db.prepare("UPDATE jobs SET status='completed',result_json=? WHERE id=?").run(JSON.stringify({analysis:{title:'并发切换通道',recognizedQuestion:question}}),job.id);
+  store.db.prepare("INSERT INTO confirmed_problems(job_id,primary_category,confirmed_at,updated_at,difficulty) VALUES(?,?,?,?,'medium')").run(job.id,'cat',now,now);
+  store.state=store.readState();
+  let releaseOld;
+  let oldStarted;
+  const oldGate=new Promise(resolve=>{releaseOld=resolve;});
+  const oldReady=new Promise(resolve=>{oldStarted=resolve;});
+  const old=ensureAutomaticFigures(store,job,question,{generate:async(images,model,effort,question,provider)=>{
+    assert.equal(provider,'codex');
+    oldStarted();
+    return oldGate.then(()=>({status:'ready',notes:'旧结果',figures:[{imageIndex:0,elements:[{type:'line',x:1,y:1,x2:2,y2:2,rx:0,ry:0,text:'',d:''}]}]}));
+  }});
+  await oldReady;
+  let newProvider;
+  startFigureBatch(store,{provider:'minimax',jobIds:[job.id],generate:async(images,model,effort,question,provider)=>{
+    newProvider=provider;
+    return {status:'ready',notes:'新结果',figures:[{imageIndex:0,elements:[{type:'line',x:10,y:10,x2:20,y2:20,rx:0,ry:0,text:'',d:''}]}]};
+  }});
+  while(figureBatchStatus().running)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(newProvider,'minimax');
+  assert.equal(figureStore(store).get(job.id)[0].elements[0].x,10);
+  releaseOld();
+  await assert.rejects(old,/新的重绘任务替代/);
+  assert.equal(figureStore(store).get(job.id)[0].elements[0].x,10);
+  assert.equal(store.db.prepare('SELECT notes FROM automatic_figures WHERE job_id=?').get(job.id).notes,'新结果');
+});
+
 test('a photo the model refuses is remembered instead of asked again',async t=>{
   const {store,job}=await fixture(t);
   let calls=0;

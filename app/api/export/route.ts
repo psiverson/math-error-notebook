@@ -7,6 +7,7 @@ import { exportHtml } from '../../../lib/export-html';
 import { paperHtml, type PaperQuestion } from '../../../lib/paper-html';
 import { printFigureData } from '../../../lib/print-figure.mjs';
 import { figureData, figureStore } from '../../../lib/figures.mjs';
+import { solutionFigurePreview, solutionFigureStore } from '../../../lib/solution-figures.mjs';
 import { ensureAutomaticFigures } from '../../../lib/automatic-figures.mjs';
 import { answerLibraryWorkbench } from '../../../lib/answer-library-workbench';
 import { validatedPaperQuestion } from '../../../lib/analysis-review.mjs';
@@ -25,6 +26,13 @@ async function savedQuestionFigures(job:Job) {
   const saved = figureStore(workbench.store).get(job.id);
   return Promise.all(saved.map((figure:Parameters<typeof figureData>[1])=>figureData(workbench.store,figure)));
 }
+function savedSolutionFigures(jobId:string) {
+  return solutionFigureStore(workbench.store).get(jobId).map((figure:Parameters<typeof solutionFigurePreview>[0]) => ({
+    title:figure.title,
+    caption:figure.caption,
+    url:solutionFigurePreview(figure),
+  }));
+}
 function originalImageData(id:string) {
   const image = workbench.store.getImage(id) as Upload;
   return {name:image.name,url:`data:${image.mime};base64,${readFileSync(workbench.store.imagePath(id)).toString('base64')}`};
@@ -38,7 +46,7 @@ async function handlePOST(request:Request) {
     const records = workbench.store.records() as NotebookRecord[];
     const categories = workbench.store.categories();
     if (new URL(request.url).searchParams.get('mode') === 'analysis') {
-      const exportRecords:NotebookRecord[] = [], exportJobs:Job[] = [], figures:Record<string,string[]> = {};
+      const exportRecords:NotebookRecord[] = [], exportJobs:Job[] = [], figures:Record<string,string[]> = {}, solutionFigures:Record<string,ReturnType<typeof savedSolutionFigures>> = {};
       for (const id of ids) {
         if (typeof id !== 'string') throw new Error('题目编号无效');
         const record = records.find(r => r.jobId === id);
@@ -46,10 +54,11 @@ async function handlePOST(request:Request) {
         const job = workbench.store.effectiveJob(id) as Job;
         const text = validatedPaperQuestion(job, form.get(`question-${id}`));
         figures[id] = await savedQuestionFigures(job);
+        solutionFigures[id] = savedSolutionFigures(id);
         exportRecords.push(record);
         exportJobs.push({...job,result:job.result ? {...job.result,analysis:{...job.result.analysis,recognizedQuestion:text}} : job.result});
       }
-      const html = exportHtml(exportRecords,exportJobs,categories,originalImageData,fontCss(),false,figures);
+      const html = exportHtml(exportRecords,exportJobs,categories,originalImageData,fontCss(),false,figures,solutionFigures);
       return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
     }
     const questions:PaperQuestion[] = await Promise.all(ids.map(async id => {
@@ -75,13 +84,14 @@ async function handleGET(request:Request) {
     const records = id ? all.filter(r => r.jobId === id) : all;
     if (!records.length) throw new Error('没有可导出的已收录错题');
     const jobs = workbench.store.effectiveJobs() as Job[];
-    const figures:Record<string,string[]> = {};
+    const figures:Record<string,string[]> = {}, solutionFigures:Record<string,ReturnType<typeof savedSolutionFigures>> = {};
     await Promise.all(records.map(async record => {
       const job = jobs.find(item => item.id === record.jobId);
       if (!job?.result) throw new Error('分析结果不存在，无法导出');
       figures[record.jobId] = await savedQuestionFigures(job);
+      solutionFigures[record.jobId] = savedSolutionFigures(record.jobId);
     }));
-    const html = exportHtml(records,jobs,workbench.store.categories(),originalImageData,fontCss(),new URL(request.url).searchParams.get('knowledge')==='1',figures);
+    const html = exportHtml(records,jobs,workbench.store.categories(),originalImageData,fontCss(),new URL(request.url).searchParams.get('knowledge')==='1',figures,solutionFigures);
     return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   } catch(error) { return new Response(error instanceof Error ? error.message : '导出失败',{status:400}); }
 }

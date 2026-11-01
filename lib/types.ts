@@ -1,6 +1,8 @@
 import type { AnswerProblem } from './answer-library-types';
 import type { HomeworkReferenceResolution } from './homework-types';
 export type Crop = { x:number; y:number; w:number; h:number };
+export type DrawingElement = { type:'line'|'ellipse'|'text'|'path'; x:number; y:number; x2:number; y2:number; rx:number; ry:number; text:string; d:string };
+export type SolutionFigure = { id:string; title:string; caption:string; elements:DrawingElement[] };
 export type Provider = 'codex' | 'qwen' | 'minimax';
 export type Difficulty = 'basic' | 'medium' | 'advanced';
 export type Upload = { id: string; name: string; mime: string; sourceImageId?:string; crop?:Crop };

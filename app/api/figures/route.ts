@@ -41,10 +41,15 @@ async function handlePOST(request:Request) {
     if(Number(request.headers.get('content-length')||0)>1024*1024)throw new Error('配图数据过大');
     const body=await request.json();
     if(body.action==='batch') {
-      if(body.jobId)throw new Error('批量补齐不需要指定题目');
+      const jobIds=body.jobIds;
+      if(!Array.isArray(jobIds)||!jobIds.length||jobIds.length>200||new Set(jobIds).size!==jobIds.length||jobIds.some((id:unknown)=>typeof id!=='string'||!id||id.length>100))throw new Error('请选择 1–200 道不同的题目后再补齐配图');
       const provider=body.provider;
       if(provider && !['codex','qwen','minimax'].includes(provider))throw new Error('配图通道无效');
-      return Response.json(startFigureBatch(workbench.store,{provider,answerStore:answerLibraryWorkbench.store}));
+      const placeholders=jobIds.map(()=>'?').join(',');
+      const confirmed=new Set<string>();
+      for(const row of workbench.store.db.prepare(`SELECT job_id FROM confirmed_problems WHERE job_id IN (${placeholders})`).all(...jobIds) as {job_id:string}[])confirmed.add(row.job_id);
+      if(confirmed.size!==jobIds.length)throw new Error('所选题目已不在错题库，请刷新后重新选择');
+      return Response.json(startFigureBatch(workbench.store,{provider,answerStore:answerLibraryWorkbench.store,jobIds}));
     }
     if(body.action==='stop') return Response.json(stopFigureBatch());
     const job=workbench.store.state.jobs.find(j=>j.id===body.jobId);
