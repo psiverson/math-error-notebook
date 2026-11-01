@@ -55,13 +55,13 @@ function AnalysisView({ data, tags, jobId, onAdoptLabel }: { data: Analysis; tag
   return <>
     <h2>{data.title}</h2><div className="tags">{tags.map(k => <span key={k}>{k}</span>)}</div>
     <section className="correction-summary" aria-label="订正速览">
-      <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">📝</span><span>原题</span></strong><MathText text={data.recognizedQuestion} /></div>
-      <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">✍️</span><span>我的原作答</span></strong><MathText text={data.originalWorkSummary} /></div>
-      <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">🔍</span><span>错因分析</span></strong><div>{data.errors.length ? data.errors.map((error,index) => <div className="summary-error" key={index}><b>{index + 1}. {error.label}{error.certainty === 'needs_confirmation' ? ' · 待确认' : ''}</b><MathText text={error.explanation} /></div>) : <span className="muted">未找到足够证据确认错误，请结合原图核对。</span>}</div></div>
-      {!!data.approachGuidance?.trim() && <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">💡</span><span>思路点拨</span></strong><MathText text={data.approachGuidance} /></div>}
-      <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">✅</span><span>满分解答</span></strong><div><MathText text={data.correctApproach} /><SolutionFigures jobId={jobId} /></div></div>
-      <div className="summary-row warning-row"><strong><span className="summary-icon" aria-hidden="true">⚠️</span><span>易错警示</span></strong><MathText text={warning} /></div>
-      {!!data.knowledgeExtension?.trim() && <div className="summary-row"><strong><span className="summary-icon" aria-hidden="true">🌱</span><span>考点延伸</span></strong><MathText text={data.knowledgeExtension} /></div>}
+      <div className="summary-row"><strong><span>原题</span></strong><MathText text={data.recognizedQuestion} /></div>
+      <div className="summary-row"><strong><span>我的原作答</span></strong><MathText text={data.originalWorkSummary} /></div>
+      <div className="summary-row"><strong><span>错因分析</span></strong><div>{data.errors.length ? data.errors.map((error,index) => <div className="summary-error" key={index}><b>{index + 1}. {error.label}{error.certainty === 'needs_confirmation' ? ' · 待确认' : ''}</b><MathText text={error.explanation} /></div>) : <span className="muted">未找到足够证据确认错误，请结合原图核对。</span>}</div></div>
+      {!!data.approachGuidance?.trim() && <div className="summary-row"><strong><span>思路点拨</span></strong><MathText text={data.approachGuidance} /></div>}
+      <div className="summary-row"><strong><span>满分解答</span></strong><div><MathText text={data.correctApproach} /><SolutionFigures jobId={jobId} /></div></div>
+      <div className="summary-row warning-row"><strong><span>易错警示</span></strong><MathText text={warning} /></div>
+      {!!data.knowledgeExtension?.trim() && <div className="summary-row"><strong><span>考点延伸</span></strong><MathText text={data.knowledgeExtension} /></div>}
     </section>
     <details className="analysis-details"><summary>查看识别文本、证据与逐项建议</summary>
       <div className="reading-detail"><h4>订正痕迹</h4><MathText text={data.correctionSummary} /></div>
@@ -376,16 +376,18 @@ export default function Page() {
   async function toggleLabel(label:ErrorLabel) { setBusy(true); try { const data = await send({action:'update-label',id:label.id,enabled:!label.enabled}); applyOverview(data); } catch(e) { setError(e instanceof Error ? e.message : '修改失败'); } finally { setBusy(false); } }
   async function mergeLabels() { if (!mergeSource || !mergeTarget) return; setBusy(true); try { const data = await send({action:'merge-label',sourceId:mergeSource,targetId:mergeTarget}); applyOverview(data); setMergeSource(''); setMergeTarget(''); setMessage('标签已合并，历史错题已自动改用目标标签。'); } catch(e) { setError(e instanceof Error ? e.message : '合并失败'); } finally { setBusy(false); } }
 
-  return <main>
-    <header className="topbar"><div className="brand"><span className="brand-icon">∑</span><div><strong>数学错题</strong><span>把每一次错误，变成下一次的进步</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" disabled={running} onClick={()=>void connect(providerRef.current,true)}>刷新连接</button></div></header>
+  return <div className="app-shell">
+    <a className="skip-link" href="#workspace-content">跳转到工作区</a>
+    <header className="topbar"><div className="brand"><span className="brand-icon" aria-hidden="true">∑</span><div><strong>数学错题本</strong><span>初中数学 · 本地工作台</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" disabled={running} onClick={()=>void connect(providerRef.current,true)}>刷新连接</button></div></header>
+    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['grading','自动改作业'],['answers','老师答案库'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
+    <main id="workspace-content" className="app-content" tabIndex={-1}>
     <HandoffControls blocked={reviewDirty || batchDirty || answerDirty || busy} />
-    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['grading','自动改作业'],['answers','老师答案库'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
     {tab !== 'grading' && <QueueStatus queue={queue}/>}
     {tab === 'grading' && <GradingWorkbench provider={provider} model={model} effort={effort} models={models} ready={connectionReady} onProvider={changeProvider} onModel={changeModel} onEffort={changeEffort} onConfigure={()=>changeTab('analyze')} />}
     {tab === 'answers' && <AnswerLibrary provider={provider} model={model} effort={effort} ready={connectionReady} onConfigure={()=>changeTab('analyze')} onDirtyChange={setAnswerDirty} />}
     {tab === 'batch'&&<BatchImporter provider={provider} model={model} effort={effort} ready={connectionReady} onDirtyChange={setBatchDirty} onConfigure={()=>{setTab('analyze');window.scrollTo({top:100,behavior:'smooth'});}} onRefresh={refresh}/>}
     {tab === 'analyze' && <>
-      <div className="intro"><div><p className="eyebrow">初中数学 / 整道大题</p><h1>看清错在哪里，再找到原因。</h1><p>模型先分析，你核对分类和标签后再收录。</p></div><span className="version">本地错题库</span></div>
+      <div className="intro"><div><p className="eyebrow">初中数学 / 整道大题</p><h1>录入与分析</h1><p>模型先分析，你核对分类和标签后再收录。</p></div><span className="version">本地错题库</span></div>
       <div className="workspace">
         <section className="panel input-panel" aria-label="题目图片"><div className="panel-heading"><h2>题目图片</h2><span>{selectedImages.length} / 5 张</span></div><p className="muted">同一道大题可添加多张图，保留题干、图形和作答。</p>
           <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="选择题目图片" className="file-input" disabled={busy || reviewDirty} onChange={e => { void add(Array.from(e.target.files || []), uploadMode.current); e.target.value=''; }} />
@@ -491,5 +493,6 @@ export default function Page() {
       </div></section></section>}
     <footer>数据保存在本机 SQLite 数据库中；旧验证记录已保留并一次性导入。</footer>
     {zoom && <dialog ref={dialogRef} onClose={() => setZoom(null)} className="image-dialog"><div><strong>{zoom.name} · 原图</strong><button onClick={() => dialogRef.current?.close()} autoFocus>关闭</button></div><img src={imageUrl(zoom.id)} alt={`放大的原图 ${zoom.name}`} /></dialog>}
-  </main>;
+    </main>
+  </div>;
 }
