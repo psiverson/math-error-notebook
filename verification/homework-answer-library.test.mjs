@@ -239,6 +239,7 @@ function routeFor(store, queue, connection) {
     if (name.endsWith('/workbench')) return { connection };
     if (name.endsWith('local-store.mjs')) return { checkLocalRequest: () => {}, imageMime: () => 'image/png' };
     if (name === '../../../lib/photo-storage.mjs') return photoStorage;
+    if (name === '../../../lib/answer-documents.mjs') return { answerFileMime: () => 'image/png', renderPdf: async () => [] };
     throw new Error(`unexpected route dependency: ${name}`);
   }, Response, Request, Uint8Array, URL, Buffer, File });
   return exports;

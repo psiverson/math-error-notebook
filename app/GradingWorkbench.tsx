@@ -6,6 +6,9 @@ import { providerDisplayName, providerEffortName } from '../lib/provider-display
 import type { Model, Provider } from '../lib/types';
 import type { HomeworkImage, HomeworkJob, GradingQuestion } from '../lib/homework-types';
 import './grading.css';
+import { checkinSummary, matchesHomework, filterCheckins, questionOutcome, questionExplanation, checkinDateLabel, checkinsCsv, outcomeSymbol, checkinRows, filterCheckinRows, checkinRowsCsv, isExamJob, displayLabel, totalMinutes } from '../lib/homework-checkin.mjs';
+
+const localDate = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
 
 const endpoint = '/api/homework';
 const imageUrl = (id: string) => `${endpoint}?image=${encodeURIComponent(id)}`;
@@ -31,6 +34,7 @@ function QuestionResult({ question, onLocate }: { question: GradingQuestion; onL
   </article>;
   return <article className={`grading-question ${question.status}`}>
     <header><h3>{question.questionLabel}</h3><span className={`grading-status ${question.status}`}>{question.statusLabel}</span>{!!question.studentRegions.length && <button onClick={onLocate}>定位作答</button>}</header>
+    {question.questionStem && <MathText text={question.questionStem} />}
     <div className="grading-answer-pair"><div><small>孩子的答案</small><MathText text={question.studentAnswer || '未辨认到最终答案'} /></div><div><small>{referenceLabel(question)}</small><MathText text={question.teacherAnswer || '未辨认到最终答案'} /></div></div>
     <div className="grading-evidence"><strong>答案核对</strong><MathText text={question.answerReason} /></div>
     <div className="grading-evidence"><strong>方法核对</strong><MathText text={question.methodReason} /></div>
@@ -50,9 +54,18 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   const [selectedJobId, setSelectedJobId] = useState(''), [note, setNote] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [filter, setFilter] = useState('all');
   const [stopping, setStopping] = useState(false);
+  const [checkinDate, setCheckinDate] = useState(localDate), [duration, setDuration] = useState(''), [source, setSource] = useState('');
+  const [historySearch, setHistorySearch] = useState('');
+  const [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState(''), [outcome, setOutcome] = useState('');
+  const [review, setReview] = useState<{ jobId: string; questionLabel: string; outcome: string; reason: string } | null>(null);
+  const [reviewError, setReviewError] = useState('');
+  const [mode, setMode] = useState<'homework' | 'exam'>('homework');
+  const [examStudentIds, setExamStudentIds] = useState<string[]>([]), [examTeacherIds, setExamTeacherIds] = useState<string[]>([]), [examPaperIds, setExamPaperIds] = useState<string[]>([]);
+  const [choiceMinutes, setChoiceMinutes] = useState(''), [writtenMinutes, setWrittenMinutes] = useState('');
   const [showMarks, setShowMarks] = useState(true), [zoom, setZoom] = useState(100), [modalImage, setModalImage] = useState<string | null>(null);
   const [focusedQuestion, setFocusedQuestion] = useState('');
   const loaded = useRef(false), selectedRef = useRef(''), inputs = useRef<{ student: HTMLInputElement | null; teacher: HTMLInputElement | null }>({ student: null, teacher: null });
+  const examInputs = useRef<{ student: HTMLInputElement | null; teacher: HTMLInputElement | null; paper: HTMLInputElement | null }>({ student: null, teacher: null, paper: null });
   const stoppingRef = useRef(false), submissionRef = useRef(false), refreshVersion = useRef(0);
   const dialog = useRef<HTMLDialogElement>(null), studentViewer = useRef<HTMLDivElement>(null);
   const job = jobs.find(item => item.id === selectedJobId), result = job?.result?.grading;
@@ -60,6 +73,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   const locked = busy || running || stopping;
   const selectedModel = models.find(item => item.model === model);
   function openJob(item: HomeworkJob) {
+    setCheckinDate(item.checkin?.date || localDate()); setDuration(item.checkin ? String(item.checkin.durationMinutes) : ''); setSource(item.checkin?.source || '');
     try { localStorage.removeItem('math-homework-draft'); } catch {}
     selectedRef.current = item.id; setSelectedJobId(item.id); setStudentId(item.studentImageId); setTeacherIds(item.teacherImageIds); setTeacherPage(0); setNote(item.note); setFilter('all'); setFocusedQuestion('');
     setAnswerSource(item.answerSource === 'auto' || item.answerSource === 'library' ? 'auto' : 'images');
@@ -77,13 +91,16 @@ export default function GradingWorkbench({ provider, model, effort, models, read
           if (data.images.some((item: HomeworkImage) => item.id === draft.studentId && item.role === 'student')) setStudentId(draft.studentId);
           if (Array.isArray(draft.teacherIds)) setTeacherIds(draft.teacherIds.filter((id: string) => data.images.some((item: HomeworkImage) => item.id === id && item.role === 'teacher')).slice(0, 5));
           if (typeof draft.note === 'string') setNote(draft.note);
+          if (typeof draft.checkinDate === 'string') setCheckinDate(draft.checkinDate);
+          if (typeof draft.duration === 'string') setDuration(draft.duration);
+          if (typeof draft.source === 'string') setSource(draft.source);
           if (draft.answerSource === 'auto' || draft.answerSource === 'images') setAnswerSource(draft.answerSource);
           else if (draft.teacherIds?.length) setAnswerSource('images');
         } catch { if (data.jobs.length) openJob(data.jobs[0]); }
     }
   }
   useEffect(() => { void refresh().catch(e => setError(e.message)); const timer = setInterval(() => void refresh().catch(e => setError(e.message)), 2000); return () => clearInterval(timer); }, []);
-  useEffect(() => { if (loaded.current && !selectedJobId) try { localStorage.setItem('math-homework-draft', JSON.stringify({ studentId, teacherIds, note, answerSource, freshInput:true })); } catch {} }, [studentId, teacherIds, note, answerSource, selectedJobId]);
+  useEffect(() => { if (loaded.current && !selectedJobId) try { localStorage.setItem('math-homework-draft', JSON.stringify({ studentId, teacherIds, note, answerSource, checkinDate, duration, source, freshInput:true })); } catch {} }, [studentId, teacherIds, note, answerSource, selectedJobId, checkinDate, duration, source]);
   useEffect(() => { if (modalImage) dialog.current?.showModal(); }, [modalImage]);
   function clearResult() { selectedRef.current = ''; setSelectedJobId(''); setFocusedQuestion(''); setFilter('all'); }
   function resetTeacher() {
@@ -93,6 +110,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   function resetInputs() {
     if (locked || submissionRef.current) return;
     resetTeacher(); setStudentId(''); setNote(''); setZoom(100); setShowMarks(true);
+    setCheckinDate(localDate()); setDuration(''); setSource('');
   }
   async function upload(role: 'student' | 'teacher', files: File[]) {
     if (locked || submissionRef.current || !files.length) return;
@@ -106,11 +124,56 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       else { setTeacherIds(data.images.map((image: HomeworkImage) => image.id)); setTeacherPage(0); }
     } catch (e) { setError(e instanceof Error ? e.message : '图片上传失败'); } finally { submissionRef.current = false; setBusy(false); }
   }
+  async function uploadExam(role: 'student' | 'teacher' | 'paper', files: File[]) {
+    if (locked || submissionRef.current || !files.length) return;
+    if (files.length > 20) { setError('每组最多20个文件'); return; }
+    submissionRef.current = true; setBusy(true); setError('');
+    try {
+      const form = new FormData(); form.append('role', role); files.forEach(file => form.append('images', file));
+      const data = await request({ method: 'POST', body: form });
+      setImages(old => [...data.images, ...old]); clearResult();
+      const ids = data.images.map((image: HomeworkImage) => image.id);
+      if (role === 'student') setExamStudentIds(old => [...old, ...ids]);
+      else if (role === 'teacher') setExamTeacherIds(old => [...old, ...ids]);
+      else setExamPaperIds(old => [...old, ...ids]);
+    } catch (e) { setError(e instanceof Error ? e.message : '上传失败'); } finally { submissionRef.current = false; setBusy(false); }
+  }
+  async function startExam() {
+    if (locked || submissionRef.current) return;
+    if (!examStudentIds.length) { setError('请上传答题卡'); return; }
+    if (!examTeacherIds.length) { setError('请上传参考答案'); return; }
+    const choice = Number(choiceMinutes), written = Number(writtenMinutes);
+    if (!Number.isInteger(choice) || choice < 0 || choice > 1440 || !Number.isInteger(written) || written < 0 || written > 1440) { setError('请填写两组用时（0—1440分钟）'); return; }
+    if (!choice && !written) { setError('请至少填写一组用时'); return; }
+    submissionRef.current = true; setBusy(true); setError(''); ++refreshVersion.current;
+    try {
+      const data = await request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        action: 'grade', answerSource: 'images', provider, model, effort, note,
+        studentImageId: examStudentIds[0], teacherImageIds: examTeacherIds,
+        checkin: { date: checkinDate, durationMinutes: choice + written, source },
+        exam: { studentImageIds: examStudentIds, paperImageIds: examPaperIds, choiceMinutes: choice, writtenMinutes: written },
+      }) });
+      ++refreshVersion.current; setJobs(old => [data.job, ...old.filter(item => item.id !== data.job.id)]); openJob(data.job);
+    } catch (e) { setError(e instanceof Error ? e.message : '整卷批改提交失败'); } finally { submissionRef.current = false; setBusy(false); }
+  }
+  function examGroup(title: string, hint: string, role: 'student' | 'teacher' | 'paper', ids: string[]) {
+    return <section className="grading-exam-group" aria-label={title}>
+      <header><h3>{title}</h3><span>{ids.length} 个文件</span></header>
+      <p className="muted">{hint}</p>
+      <div className="grading-exam-files">{ids.map((id, index) => <span key={id}>{images.find(item => item.id === id)?.name || `第${index + 1}份`}<button aria-label={`移除 ${images.find(item => item.id === id)?.name || `第${index + 1}份`}`} disabled={locked} onClick={() => {
+        if (role === 'student') setExamStudentIds(old => old.filter(item => item !== id));
+        else if (role === 'teacher') setExamTeacherIds(old => old.filter(item => item !== id));
+        else setExamPaperIds(old => old.filter(item => item !== id));
+      }}>×</button></span>)}</div>
+      <button disabled={locked} onClick={() => examInputs.current[role]?.click()}>上传{title}</button>
+      <input hidden ref={node => { examInputs.current[role] = node; }} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple onChange={event => { void uploadExam(role, Array.from(event.target.files || [])); event.target.value = ''; }} />
+    </section>;
+  }
   async function start() {
     if (locked || submissionRef.current) return;
     submissionRef.current = true; setBusy(true); setError(''); ++refreshVersion.current;
     try {
-      const data = await request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'grade', studentImageId: studentId, teacherImageIds: answerSource === 'images' ? teacherIds : [], answerSource, provider, model, effort, note }) });
+      const data = await request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'grade', studentImageId: studentId, teacherImageIds: answerSource === 'images' ? teacherIds : [], answerSource, provider, model, effort, note, checkin: { date: checkinDate, durationMinutes: Number(duration), source } }) });
       ++refreshVersion.current; setJobs(old => [data.job, ...old.filter(item=>item.id!==data.job.id)]); openJob(data.job);
     } catch (e) { setError(e instanceof Error ? e.message : '批改提交失败'); } finally { submissionRef.current = false; setBusy(false); }
   }
@@ -131,6 +194,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   function exportReport() {
     if (!job?.result) return;
     const lines = [job.result.grading.title, `模型：${job.result.model}`, `时间：${new Date(job.result.analyzedAt).toLocaleString('zh-CN')}`, ...(job.referenceResolution ? [`批改依据：${job.referenceResolution.message}`, ...(job.teacherAnswers || []).map(answer => `库内答案：${answer.title} · 版本 ${answer.version} · ${answer.source}`)] : []), ...job.result.grading.questions.flatMap(q => isUnanswered(q) ? [`\n${q.questionLabel}：未作答`, '未作答，已跳过答案和过程比对。'] : [`\n${q.questionLabel}：${q.statusLabel}`, `孩子答案：${q.studentAnswer}`, `${referenceLabel(q)}：${q.teacherAnswer}`, `答案核对：${q.answerReason}`, `方法核对：${q.methodReason}`, ...(q.processWarning ? ['过程提醒：解题过程存在错误'] : []), `订正：${q.correction}`, ...q.uncertainReadings.map(text => `待核对：${text}`)]), ...job.result.grading.uncertainReadings.map(text => `全页待核对：${text}`)];
+    if (job.checkin) lines.splice(1, 0, `打卡日期：${job.checkin.date}`, `答题时长：${job.checkin.durationMinutes} 分钟`, `题目来源：${job.checkin.source}`);
     const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a'); link.href = url; link.download = '作业批改结果.txt'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -145,6 +209,25 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   }
   const questions = result?.questions.filter(q => filter === 'all' || filter === 'unanswered' && isUnanswered(q) || !isUnanswered(q) && (filter === 'incorrect' && q.status.startsWith('incorrect_') || filter === 'different' && q.methodComparison === 'different' || filter === 'review' && q.status === 'needs_review')) || [];
   const markers = showMarks ? result?.questions.filter(q => !isUnanswered(q) && (!focusedQuestion || q.questionLabel === focusedQuestion)) || [] : [];
+  const weekly = checkinSummary(jobs, localDate());
+  const attempts: HomeworkJob[] = filterCheckins(jobs, { search: historySearch, from: dateFrom, to: dateTo, outcome });
+  const rows = filterCheckinRows(checkinRows(attempts), { search: historySearch, from: dateFrom, to: dateTo, outcome });
+  const questionColumns = Math.max(1, ...rows.map((row: any) => row.cells.length));
+  function exportCheckins() {
+    const url = URL.createObjectURL(new Blob([checkinRowsCsv(rows)], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a'); link.href = url; link.download = `答题情况统计-${localDate()}.csv`; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function saveReview() {
+    if (!review || locked || submissionRef.current) return;
+    submissionRef.current = true; setBusy(true); setReviewError(''); ++refreshVersion.current;
+    try {
+      const data = await request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'review-question', ...review }) });
+      ++refreshVersion.current; setJobs(previous => previous.map(item => item.id === data.job.id ? data.job : item)); setReview(null);
+    } catch (error) { setReviewError(error instanceof Error ? error.message : '修改失败'); }
+    finally { submissionRef.current = false; setBusy(false); }
+  }
+  const history = jobs.filter(item => matchesHomework(item, historySearch));
   function imageColumn(role: 'student' | 'teacher') {
     const ids = role === 'student' ? (studentId ? [studentId] : []) : teacherIds;
     const id = role === 'student' ? ids[0] : ids[teacherPage];
@@ -162,8 +245,91 @@ export default function GradingWorkbench({ provider, model, effort, models, read
     </section>;
   }
   return <section className="grading-workbench">
-    <div className="grading-heading"><h1>自动改作业</h1><div className="grading-heading-actions"><button onClick={resetInputs} disabled={locked} title="清空当前作业、答案图片及补充说明，历史批改保留">重置本次输入</button><button onClick={onConfigure} disabled={locked}>模型设置</button></div></div>
-    <p className="muted">只核对已作答小问的答案和过程；未作答的小问跳过比对，不计入错误或待核对。</p>
+    <div className="grading-heading"><h1>{mode === 'exam' ? '整卷批改' : '自动改作业'}</h1><div className="grading-heading-actions">
+      <div className="grading-mode-switch" role="group" aria-label="批改模式">
+        <button aria-pressed={mode === 'homework'} onClick={() => setMode('homework')} disabled={locked}>单题批改</button>
+        <button aria-pressed={mode === 'exam'} onClick={() => setMode('exam')} disabled={locked}>整卷批改</button>
+      </div>
+      <button onClick={resetInputs} disabled={locked} title="清空当前作业、答案图片及补充说明，历史批改保留">重置本次输入</button>
+      <button onClick={onConfigure} disabled={locked}>模型设置</button></div></div>
+    {mode === 'exam' && <section className="grading-exam">
+      <div className="grading-exam-groups">
+        {examGroup('答题卡', '孩子的答题卡照片或扫描件，可多页，按页顺序上传。', 'student', examStudentIds)}
+        {examGroup('参考答案', '整卷参考答案照片或 PDF，包含选择填空答案与解答过程。', 'teacher', examTeacherIds)}
+        {examGroup('原试卷', '试卷 PDF 或照片，提供题干和配图；缺少时解答题易误判。', 'paper', examPaperIds)}
+      </div>
+      <fieldset className="grading-checkin-inputs" disabled={locked || !loaded.current}><legend>本次整卷</legend>
+        <label>打卡日期<input type="date" value={checkinDate} onChange={event => { clearResult(); setCheckinDate(event.target.value); }} /></label>
+        <label>选填用时（1—17题，分钟）<input type="number" min="0" max="1440" step="1" value={choiceMinutes} onChange={event => { clearResult(); setChoiceMinutes(event.target.value); }} /></label>
+        <label>解答用时（19—24题，分钟）<input type="number" min="0" max="1440" step="1" value={writtenMinutes} onChange={event => { clearResult(); setWrittenMinutes(event.target.value); }} /></label>
+        <label>题目来源<input maxLength={200} value={source} placeholder="例如：2026年松江区初三数学一模" onChange={event => { clearResult(); setSource(event.target.value); }} /></label>
+      </fieldset>
+      <p className="muted">第18题和第25题单独用时留空，不计入上面两组；批改时仍逐题判定并进入统计表。</p>
+      <div className="grading-controls">
+        <label>批改通道<select value={provider} disabled={locked} onChange={e => onProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
+        <label>模型<select value={model} disabled={locked || !models.length} onChange={e => onModel(e.target.value)}>{!models.length && <option value="">正在读取模型</option>}{models.map(item => <option key={item.model} value={item.model}>{modelDisplayName(item)}</option>)}</select></label>
+        <label>思考深度<select value={effort} disabled={locked || !models.length} onChange={e => onEffort(e.target.value)}>{selectedModel?.supportedReasoningEfforts.map(item => <option key={item.reasoningEffort} value={item.reasoningEffort}>{providerEffortName(provider, item.reasoningEffort)}</option>)}</select></label>
+        <div className="grading-actions">
+          <button className="primary grading-start" onClick={() => void startExam()} disabled={locked || !ready || !model || !effort || !examStudentIds.length || !examTeacherIds.length}>{busy ? '正在提交' : stopping ? '正在停止' : running ? '正在批改' : job?.result ? '重新批改' : '开始整卷批改'}</button>
+          {running && <button className="grading-stop" onClick={() => void stop()} disabled={busy || stopping}>{stopping ? '正在停止…' : '停止批改'}</button>}
+        </div>
+      </div>
+      {error && <p className="alert" role="alert">{error}</p>}
+      {job && ['queued', 'running', 'failed', 'cancelled'].includes(job.status) && <p className={job.status === 'failed' ? 'alert' : 'notice'} role="status">{job.message}</p>}
+      {result && <section className="grading-results" aria-label="整卷批改结果">
+        <header><div><h2>{result.title}</h2><p>{providerDisplayName(job?.result?.provider)} · {job?.result?.model} · {providerEffortName(job?.result?.provider, job?.result?.effort || '')} · {new Date(job?.result?.analyzedAt || '').toLocaleString('zh-CN')}</p></div></header>
+        <div className="grading-counts"><div><span>小问</span><strong>{result.summary.total}</strong></div><div className="correct"><span>正确</span><strong>{result.summary.correct}</strong></div><div className="incorrect"><span>错误</span><strong>{result.summary.incorrect}</strong></div><div className="different"><span>方法不同</span><strong>{result.summary.differentMethod}</strong></div><div className="review"><span>待核对</span><strong>{result.summary.needsReview}</strong></div><div className="unanswered"><span>未作答</span><strong>{result.summary.unanswered ?? result.questions.filter(isUnanswered).length}</strong></div></div>
+        <div className="grading-question-list">{result.questions.map(question => <QuestionResult key={question.questionLabel} question={question} onLocate={() => locate(question)} />)}</div>
+      </section>}
+    </section>}
+    {mode === 'homework' && <>
+    <section className="grading-checkins" aria-label="作业打卡">
+      <div className="grading-counts"><div><span>本周打卡</span><strong>{weekly.days} / 3 天</strong></div><div><span>答题用时</span><strong>{weekly.minutes} 分钟</strong></div><div><span>正确小问</span><strong>{weekly.correct}</strong></div><div><span>错误小问</span><strong>{weekly.incorrect}</strong></div><div><span>待核对 / 未作答</span><strong>{weekly.review} / {weekly.unanswered}</strong></div></div>
+      <p className="muted">按周一至周日统计批改完成的打卡；同日多次计一天，同一图片同日重批取最新完成结果。</p>
+      <label className="grading-note">搜索记录<input type="search" value={historySearch} onChange={event => setHistorySearch(event.target.value)} placeholder="搜索错因、题干关键词、来源或日期" /></label>
+      <div className="grading-table-filters">
+        <label>开始日期<input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label>
+        <label>结束日期<input type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} /></label>
+        <label>答题情况<select aria-label="答题情况" value={outcome} onChange={event => setOutcome(event.target.value)}><option value="">全部</option>{['正确', '错误', '待核对', '未作答'].map(value => <option key={value}>{value}</option>)}</select></label>
+        <button onClick={() => { setDateFrom(''); setDateTo(''); setOutcome(''); setHistorySearch(''); }}>清除筛选</button>
+        <button disabled={!attempts.length} onClick={exportCheckins}>导出筛选结果（CSV）</button>
+      </div>
+      {dateFrom && dateTo && dateFrom > dateTo && <p role="alert" className="alert">开始日期不能晚于结束日期。</p>}
+      <div className="grading-table-scroll" role="region" aria-label="答题情况统计" tabIndex={0}>
+        <table className="grading-checkin-table">
+          <caption>答题情况统计 · {rows.length} 行 · {totalMinutes(rows)} 分钟</caption>
+          <thead><tr><th scope="col">打卡日期</th><th scope="col">题号</th><th scope="col">答题时长（分钟）</th><th scope={questionColumns > 1 ? 'colgroup' : 'col'} colSpan={questionColumns}>答题情况</th></tr></thead>
+          <tbody>{rows.map((row: any) => <tr key={row.key}>
+            <td className="grading-table-date">{checkinDateLabel(row.date)}</td>
+            <td><button className="grading-source-link" disabled={locked} onClick={() => openJob(row.job)} title="查看完整批改">{row.title || row.source}</button></td>
+            <td className="grading-table-duration">{row.duration ?? ''}</td>
+            {Array.from({ length: questionColumns }, (_, index) => {
+              const question = row.questions[index];
+              if (!question) return <td key={index} />;
+              const explanation = questionExplanation(question);
+              return <td key={index}><strong className={`grading-table-outcome ${question.status}`} aria-label={`${question.questionLabel}${questionOutcome(question)}`}>{row.number ? displayLabel(question.questionLabel) : question.questionLabel}<span aria-hidden="true">{outcomeSymbol(question)}</span></strong>
+                <button className="grading-edit-result" disabled={locked} aria-label={`修改 ${row.source} ${question.questionLabel}`} onClick={() => { setReviewError(''); setReview({ jobId: row.job.id, questionLabel: question.questionLabel, outcome: questionOutcome(question), reason: questionExplanation(question) }); }}>修改</button>
+                {explanation && <MathText text={`${questionOutcome(question) === '待核对' ? '待核对原因' : '错因简述'}：${explanation}`} />}
+              </td>;
+            })}
+          </tr>)}</tbody>
+        </table>
+      </div>
+      {review && <form className="grading-review-form" onSubmit={event => { event.preventDefault(); void saveReview(); }}>
+        <fieldset disabled={locked}><legend>修改 {jobs.find(item => item.id === review.jobId)?.checkin?.source} {review.questionLabel}</legend>
+          <label>判定结果<select aria-label="判定结果" value={review.outcome} onChange={event => setReview({ ...review, outcome: event.target.value, reason: event.target.value === '正确' || event.target.value === '未作答' ? '' : review.reason })}>{['正确', '错误', '待核对', '未作答'].map(value => <option key={value}>{value}</option>)}</select></label>
+          <label>{review.outcome === '错误' ? '具体错因' : '核对说明'}<textarea rows={3} maxLength={3000} required={review.outcome === '错误' || review.outcome === '待核对'} value={review.reason} onChange={event => setReview({ ...review, reason: event.target.value })} /></label>
+          <div><button type="submit" className="primary">保存修改</button><button type="button" onClick={() => setReview(null)}>取消</button></div>
+        </fieldset>
+        {reviewError && <p role="alert" className="alert">{reviewError}</p>}
+      </form>}
+      {!attempts.length && <p className="muted">{historySearch || dateFrom || dateTo || outcome ? '没有匹配的打卡记录。' : '填写日期、用时和来源，批改完成后自动录入。'}</p>}
+    </section>
+    <fieldset className="grading-checkin-inputs" disabled={locked || !loaded.current}><legend>本次作业</legend>
+      <label>打卡日期<input type="date" value={checkinDate} onChange={event => { clearResult(); setCheckinDate(event.target.value); }} /></label>
+      <label>答题时长（分钟）<input type="number" min="1" max="1440" step="1" value={duration} onChange={event => { clearResult(); setDuration(event.target.value); }} /></label>
+      <label>题目来源<input maxLength={200} value={source} placeholder="例如：2025年长宁一模 第25题" onChange={event => { clearResult(); setSource(event.target.value); }} /></label>
+    </fieldset>
     <div className="grading-controls">
       <label>批改通道<select value={provider} disabled={locked} onChange={e => onProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
       <label>模型<select value={model} disabled={locked || !models.length} onChange={e => onModel(e.target.value)}>{!models.length && <option value="">正在读取模型</option>}{models.map(item => <option key={item.model} value={item.model}>{modelDisplayName(item)}</option>)}</select></label>
@@ -198,7 +364,8 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       <div className="grading-filters" role="group" aria-label="筛选批改结果">{[['all', '全部'], ['incorrect', '错误'], ['different', '方法不同'], ['review', '待核对'], ['unanswered', '未作答']].map(([value, label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
       <div className="grading-question-list">{questions.map(question => <QuestionResult key={question.questionLabel} question={question} onLocate={() => locate(question)} />)}{!questions.length && <p className="muted">没有符合筛选条件的小问。</p>}</div>
     </section>}
-    {!!jobs.length && <section className="grading-history"><h2>批改记录</h2><div>{jobs.map(item => <button className={selectedJobId === item.id ? 'selected' : ''} key={item.id} disabled={busy || stopping} onClick={() => openJob(item)}><strong>{item.result?.grading.title || '作业批改'}</strong><span>{item.status === 'completed' ? `${item.result?.grading.summary.correct}正确 · ${item.result?.grading.summary.incorrect}错误 · ${item.result?.grading.summary.needsReview}待核对` : item.message}</span><small>{providerDisplayName(item.provider)} · {item.model} · {providerEffortName(item.provider,item.effort)} · {new Date(item.createdAt).toLocaleString('zh-CN')}</small></button>)}</div></section>}
+    {!!jobs.length && <details className="grading-history"><summary>批改记录（{history.length}）</summary><div>{history.map(item => <button className={selectedJobId === item.id ? 'selected' : ''} key={item.id} disabled={locked} onClick={() => openJob(item)}><strong>{item.checkin?.source || item.result?.grading.title || '作业批改'}</strong><span>{item.status === 'completed' ? `${item.result?.grading.summary.correct}正确 · ${item.result?.grading.summary.incorrect}错误 · ${item.result?.grading.summary.needsReview}待核对` : item.message}</span><small>{item.checkin ? `${item.checkin.date} · ${item.checkin.durationMinutes} 分钟${isExamJob(item) ? ' · 整卷' : ''}` : new Date(item.createdAt).toLocaleString('zh-CN')}</small></button>)}{!history.length && <p>没有匹配的批改记录。</p>}</div></details>}
+    </>}
     <dialog ref={dialog} className="image-dialog" onClose={() => setModalImage(null)}><div><strong>完整原图</strong><button aria-label="关闭原图" title="关闭" onClick={() => dialog.current?.close()}>×</button></div>{modalImage && <img src={imageUrl(modalImage)} alt="作业或老师答案完整原图" />}</dialog>
   </section>;
 }

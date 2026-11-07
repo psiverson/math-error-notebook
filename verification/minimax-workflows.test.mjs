@@ -24,6 +24,7 @@ const pages = [
 ];
 const extractionOptions = { ...settings, pages, note: '保持两个小问与跨页过程', existingCategories: [{ name: '相似', definition: '相似三角形' }] };
 const question = extra => ({
+  questionStem: '求相似三角形的面积比。',
   questionLabel: '(1)', submissionStatus: 'answered', studentAnswer: '1/2', teacherAnswer: '0.5',
   studentMethod: '相似三角形', teacherMethod: '面积法', answerComparison: 'correct', methodComparison: 'different', methodValidity: 'valid',
   answerReason: '两种写法等价', methodReason: '学生方法成立', correction: '', uncertainReadings: [], studentRegions: [{ x: 0.1, y: 0.3, w: 0.4, h: 0.2 }], ...extra,

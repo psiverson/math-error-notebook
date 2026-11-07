@@ -10,7 +10,7 @@ const shared = globalThis as typeof globalThis & { homeworkWorkbench?: { store: 
 function initialize() {
   const answerStore = answerLibraryWorkbench.store;
   const store = new HomeworkStore(workbench.store.db, 'data', { answerStore });
-  const process = createHomeworkLibraryPipeline({ store, answerStore, match: matchHomeworkAnswers, grade: gradeHomework });
+  const process = createHomeworkLibraryPipeline({ store, answerStore, match: matchHomeworkAnswers, grade: (options:any)=>gradeHomework({ ...options, ...store.examImages(options.id) }) });
   return { store, queue: createHomeworkQueue(store, (options:any)=>aiScheduler.run(()=>process(options), {signal:options.signal,onWaiting:options.onProgress})) };
 }
 export const homeworkWorkbench = shared.homeworkWorkbench ??= initialize();

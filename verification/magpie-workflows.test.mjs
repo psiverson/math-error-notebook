@@ -43,6 +43,7 @@ const gradingRaw = () => ({
   uncertainReadings: [],
   questions: [{
     questionLabel: '(1)',
+    questionStem: '求本小问的结果。',
     submissionStatus: 'answered',
     studentAnswer: '1/2',
     teacherAnswer: '0.5',

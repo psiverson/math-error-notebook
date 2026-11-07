@@ -11,6 +11,7 @@ import { validateOutput } from './qwen.mjs';
 import { HomeworkStore, createHomeworkQueue } from '../lib/homework-store.mjs';
 
 const question = (answerComparison = 'correct', methodComparison = 'same', extra = {}) => ({
+  questionStem: '已知相似三角形，求边长。',
   questionLabel: '(1)', submissionStatus: 'answered', studentAnswer: '7', teacherAnswer: '7', studentMethod: '相似三角形', teacherMethod: '相似三角形', answerComparison, methodComparison, methodValidity: 'valid', answerReason: '答案一致', methodReason: '关键步骤一致', correction: '', uncertainReadings: [], studentRegions: [{ x: .1, y: .4, w: .5, h: .2 }], ...extra,
 });
 const raw = q => ({ title: '练习', pairMatches: true, pairNote: '', sourceQuestionLabels: ['(1)'], uncertainReadings: [], questions: [q] });

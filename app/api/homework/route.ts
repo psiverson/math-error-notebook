@@ -1,4 +1,5 @@
 import { compactPhoto } from '../../../lib/photo-storage.mjs';
+import { answerFileMime, renderPdf } from '../../../lib/answer-documents.mjs';
 import { withDataAccess } from '../../../lib/handoff-guard.mjs';
 import { homeworkWorkbench } from '../../../lib/homework-workbench';
 import { connection } from '../../../lib/workbench';
@@ -32,15 +33,26 @@ async function handlePOST(request: Request) {
     if (request.headers.get('content-type')?.includes('multipart/form-data')) {
       if (Number(request.headers.get('content-length') || 0) > 105 * 1024 * 1024) throw new Error('上传总大小超过限制');
       const form = await request.formData(), role = form.get('role'), files = form.getAll('images');
-      if (!['student', 'teacher'].includes(String(role)) || !files.length || files.length > (role === 'student' ? 1 : 5)) throw new Error('作业需一张图片，教师答案需1至5张图片');
+      const limit = role === 'student' ? 20 : role === 'teacher' ? 20 : role === 'paper' ? 20 : 0;
+      if (!['student', 'teacher', 'paper'].includes(String(role)) || !files.length || files.length > limit) throw new Error('图片数量超出限制');
       const prepared = [];
       for (const file of files) {
         if (!(file instanceof File) || !file.size || file.size > 20 * 1024 * 1024) throw new Error('每张图片需不超过20MB');
-        const bytes = await compactPhoto(Buffer.from(await file.arrayBuffer())); imageMime(bytes); prepared.push({ file, bytes });
+        const raw = Buffer.from(await file.arrayBuffer());
+        if (answerFileMime(raw) === 'application/pdf') {
+          if (raw.length > 50 * 1024 * 1024) throw new Error('每份 PDF 需不超过50MB');
+          const pages = await renderPdf(raw);
+          pages.forEach((page, index) => prepared.push({ file: { name: `${file.name.replace(/\.pdf$/i, '')} 第${index + 1}页.png` }, bytes: page.bytes }));
+          continue;
+        }
+        const bytes = await compactPhoto(raw); imageMime(bytes); prepared.push({ file, bytes });
       }
       return Response.json({ images: prepared.map(({ file, bytes }) => store.addImage(String(role), file.name, bytes)) });
     }
     const body = await request.json();
+    if (body.action === 'review-question') {
+      return Response.json({ job: store.reviewQuestion(body.jobId, { questionLabel: body.questionLabel, outcome: body.outcome, reason: body.reason }) });
+    }
     if (body.action === 'cancel') {
       if (typeof body.jobId !== 'string') throw new Error('批改任务编号无效');
       return Response.json({ job: queue.cancel(body.jobId) });
@@ -49,7 +61,7 @@ async function handlePOST(request: Request) {
     if (['teacherAnswers', 'libraryDiagramImages', 'libraryDiagrams', 'referenceResolution', 'snapshots', 'preparedReferences'].some(key => Object.hasOwn(body, key))) throw new Error('批改仅接受教师答案库编号，不接受客户端答案正文或图形路径');
     const config = await connection(body.provider);
     if (!config.authenticated || !config.models.some(item => item.model === body.model && item.supportedReasoningEfforts.some(e => e.reasoningEffort === body.effort))) throw new Error('请检查模型连接和思考深度');
-    const job = await store.addJob({ studentImageId: body.studentImageId, teacherImageIds: body.teacherImageIds, teacherProblemIds: body.teacherProblemIds, answerSource: body.answerSource, provider: body.provider, model: body.model, effort: body.effort, note: body.note });
+    const job = await store.addJob({ studentImageId: body.studentImageId, teacherImageIds: body.teacherImageIds, teacherProblemIds: body.teacherProblemIds, answerSource: body.answerSource, provider: body.provider, model: body.model, effort: body.effort, note: body.note, checkin: body.checkin, exam: body.exam });
     void queue.run();
     return Response.json({ job });
   } catch (error) { return failure(error); }
