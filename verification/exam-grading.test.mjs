@@ -96,7 +96,7 @@ test('整卷分段调用模型并合并，题号覆盖1至25', async () => {
   assert.equal(result.grading.summary.incorrect, 2);
 });
 
-test('整卷用时按选填与解答两组记录，第18和25题留空', () => {
+test('整卷逐题用时默认留空，人工填写后进入统计与导出', () => {
   const job = { id: 'j1', exam: { studentImageIds: ['a'], paperImageIds: [], choiceMinutes: 30, writtenMinutes: 45 },
     checkin: { date: '2026-11-07', durationMinutes: 75, source: '2026年松江区初三数学一模' },
     result: { grading: { title: '整卷', questions: [
@@ -105,17 +105,23 @@ test('整卷用时按选填与解答两组记录，第18和25题留空', () => {
       { questionLabel: '19(1)', questionNumber: 19, status: 'incorrect_same', statusLabel: '错误', answerReason: '算错' },
       { questionLabel: '25', questionNumber: 25, status: 'correct_same', statusLabel: '正确' },
     ], summary: { total: 4, correct: 3, incorrect: 1, needsReview: 0, differentMethod: 0, unanswered: 0 } } } };
-  assert.equal(examDurationFor(job, 17), 30);
+  assert.equal(examDurationFor(job, 17), null);
   assert.equal(examDurationFor(job, 18), null);
-  assert.equal(examDurationFor(job, 19), 45);
+  assert.equal(examDurationFor(job, 19), null);
   assert.equal(examDurationFor(job, 25), null);
   const rows = examRows([job]);
   assert.equal(rows.length, 4);
-  assert.equal(rows[0].duration, 30);
+  assert.equal(rows[0].duration, null);
   assert.equal(rows[3].duration, null);
   assert.equal(totalMinutes(rows), 75);
   const csv = checkinRowsCsv(rows);
-  assert.ok(csv.includes('"2026/11/7","2026年松江区初三数学一模 第19题","45"'));
+  assert.ok(csv.includes('"2026/11/7","2026年松江区初三数学一模 第19题",""'));
+  job.exam.questionMinutes = { 19: 10, 25: 5 };
+  job.checkin.durationMinutes = 15;
+  assert.equal(examDurationFor(job, 19), 10);
+  assert.equal(examDurationFor(job, 25), 5);
+  assert.equal(totalMinutes(examRows([job])), 15);
+  assert.ok(checkinRowsCsv(examRows([job])).includes('"2026/11/7","2026年松江区初三数学一模 第25题","5"'));
 });
 
 test('整卷按大题分行后，关键词只命中该行小问', () => {
@@ -155,9 +161,17 @@ test('整卷任务入库保存三组图片与两组用时', t => {
   assert.deepEqual(stored.exam.writtenMinutes, 45);
   assert.equal(store.examImages(job.id).studentImages.length, 1);
   assert.equal(store.examImages(job.id).paperImages.length, 1);
-  assert.throws(() => store.addJob({ studentImageId: student.id, teacherImageIds: [answer.id], answerSource: 'images', provider: 'magpie', model: 'm', effort: 'high',
+  const blank = store.addJob({ studentImageId: student.id, teacherImageIds: [answer.id], answerSource: 'images', provider: 'magpie', model: 'm', effort: 'high',
     checkin: { date: '2026-11-07', durationMinutes: 0, source: 'x' },
-    exam: { studentImageIds: [student.id], paperImageIds: [], choiceMinutes: 0, writtenMinutes: 0 } }), /至少填写一组/);
+    exam: { studentImageIds: [student.id], paperImageIds: [], choiceMinutes: null, writtenMinutes: null } });
+  assert.equal(blank.checkin.durationMinutes, 0);
+  assert.throws(() => store.updateExamDuration(blank.id, 19, 10), /尚未批改完成/);
+  store.updateJob(blank.id, 'completed', '批改完成', { grading: { questions: [{ questionNumber: 19 }] } });
+  const edited = store.updateExamDuration(blank.id, 19, 10);
+  assert.equal(edited.exam.questionMinutes[19], 10);
+  assert.equal(edited.checkin.durationMinutes, 10);
+  assert.equal(store.updateExamDuration(blank.id, 19, null).checkin.durationMinutes, 0);
+  assert.throws(() => store.updateExamDuration(blank.id, 19, 1441), /时长无效/);
 });
 
 test('整卷范围覆盖选填与解答，解答分段以免超出输出上限', () => {

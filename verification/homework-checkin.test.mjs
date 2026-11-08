@@ -109,4 +109,10 @@ test('人工修正同步统计、筛选和导出，保留原始结果且拒绝�
   assert.equal(again.originalGrading.questions[1].status, 'incorrect_same');
   assert.equal(again.reviews.length, 2);
   assert.ok(checkinsCsv([{ ...job, result: again }]).includes('移项时常数项没有变号'));
+  const skipped = reviewHomeworkResult(again, { questionLabel: '(2)', outcome: '无需答题', reason: '' });
+  assert.equal(skipped.grading.questions[1].status, 'not_required');
+  assert.equal(skipped.grading.summary.unanswered, 1);
+  assert.equal(skipped.grading.summary.notRequired, 1);
+  assert.equal(filterCheckins([{ ...job, result: skipped }], { outcome: '无需答题' }).length, 1);
+  assert.ok(checkinsCsv([{ ...job, result: skipped }]).includes('(2)无需答题'));
 });

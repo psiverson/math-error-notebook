@@ -4,6 +4,22 @@
 
 .grading-heading-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 
+.grading-exam{margin-top:18px}
+.grading-exam-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
+.grading-exam-group{border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--panel,#fff);min-width:0}
+.grading-exam-group>header{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.grading-exam-group h3{font-size:15px;margin:0}
+.grading-exam-count{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.grading-exam-group>p.muted{font-size:12px;line-height:1.6;margin:8px 0 12px}
+.grading-exam-files{list-style:none;margin:0 0 12px;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;max-height:210px;overflow-y:auto}
+.grading-exam-files li{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 12px;border-bottom:1px solid var(--line)}
+.grading-exam-files li:last-child{border-bottom:0}
+.grading-exam-file-name{flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grading-exam-remove{border:0;background:transparent;color:var(--muted);font-size:16px;line-height:1;padding:2px 6px;border-radius:4px;cursor:pointer;flex:none}
+.grading-exam-remove:hover:not(:disabled){background:var(--accent-wash);color:var(--danger)}
+.grading-exam-add{width:100%;border-style:dashed;color:var(--accent);background:transparent}
+@media(max-width:900px){.grading-exam-groups{grid-template-columns:1fr}}
+
 @media(max-width:650px){.grading-heading{flex-wrap:wrap}
 .grading-heading-actions{width:100%}
 }
@@ -260,12 +276,17 @@
 .grading-checkin-table .math-text{margin-top:8px}
 .grading-table-date{white-space:nowrap}
 .grading-checkin-table .grading-table-duration{text-align:center}
+.grading-table-duration input{width:72px;max-width:100%;box-sizing:border-box;text-align:center;padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:inherit}
 .grading-checkin-table .grading-source-link{border:0;background:transparent;color:var(--accent);padding:0;text-align:left;white-space:normal;font:inherit;text-decoration:underline;text-underline-offset:3px}
 .grading-table-outcome.incorrect_same,.grading-table-outcome.incorrect_different{color:var(--danger)}
 .grading-table-outcome.correct_same,.grading-table-outcome.correct_different{color:var(--accent)}
 .grading-table-outcome.correct_same span,.grading-table-outcome.correct_different span{color:#16803d;font-size:20px;margin-left:5px}
 .grading-table-outcome.incorrect_same span,.grading-table-outcome.incorrect_different span{color:#d52b2b;margin-left:5px}
-.grading-edit-result{margin-left:12px;font-size:12px}
+.grading-edit-result{margin-left:12px;font-size:12px;max-width:90px;padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:inherit}
+.grading-inline-review{display:grid;gap:8px;margin-top:8px}
+.grading-inline-review label{display:grid;gap:5px}
+.grading-inline-review textarea{width:100%;box-sizing:border-box}
+.grading-inline-review>div{display:flex;gap:8px}
 .grading-review-form{margin:16px 0}
 .grading-review-form fieldset{border:1px solid var(--line);border-radius:8px;padding:16px;display:grid;gap:12px}
 .grading-review-form label{display:grid;gap:6px}

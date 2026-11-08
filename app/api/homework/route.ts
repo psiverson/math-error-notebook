@@ -36,22 +36,28 @@ async function handlePOST(request: Request) {
       const limit = role === 'student' ? 20 : role === 'teacher' ? 20 : role === 'paper' ? 20 : 0;
       if (!['student', 'teacher', 'paper'].includes(String(role)) || !files.length || files.length > limit) throw new Error('图片数量超出限制');
       const prepared = [];
+      const roleName = role === 'student' ? '答题卡' : role === 'teacher' ? '参考答案' : '原试卷';
       for (const file of files) {
         if (!(file instanceof File) || !file.size || file.size > 20 * 1024 * 1024) throw new Error('每张图片需不超过20MB');
+        const rawName = typeof file.name === 'string' ? file.name.trim() : '';
+        const fileName: string = rawName && rawName !== 'undefined' ? rawName : `${roleName}${prepared.length + 1}.jpg`;
         const raw = Buffer.from(await file.arrayBuffer());
         if (answerFileMime(raw) === 'application/pdf') {
           if (raw.length > 50 * 1024 * 1024) throw new Error('每份 PDF 需不超过50MB');
           const pages = await renderPdf(raw);
-          pages.forEach((page, index) => prepared.push({ file: { name: `${file.name.replace(/\.pdf$/i, '')} 第${index + 1}页.png` }, bytes: page.bytes }));
+          pages.forEach((page, index) => prepared.push({ file: { name: `${fileName.replace(/\.pdf$/i, '')} 第${index + 1}页.png` }, bytes: page.bytes }));
           continue;
         }
-        const bytes = await compactPhoto(raw); imageMime(bytes); prepared.push({ file, bytes });
+        const bytes = await compactPhoto(raw); imageMime(bytes); prepared.push({ file: { name: fileName }, bytes });
       }
       return Response.json({ images: prepared.map(({ file, bytes }) => store.addImage(String(role), file.name, bytes)) });
     }
     const body = await request.json();
     if (body.action === 'review-question') {
       return Response.json({ job: store.reviewQuestion(body.jobId, { questionLabel: body.questionLabel, outcome: body.outcome, reason: body.reason }) });
+    }
+    if (body.action === 'update-exam-duration') {
+      return Response.json({ job: store.updateExamDuration(body.jobId, body.questionNumber, body.minutes) });
     }
     if (body.action === 'cancel') {
       if (typeof body.jobId !== 'string') throw new Error('批改任务编号无效');
