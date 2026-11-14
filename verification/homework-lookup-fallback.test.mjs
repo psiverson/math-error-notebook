@@ -188,6 +188,28 @@ test('错题查库格式失败后继续独立分析，现有标签分类仍传�
   assertModelFallback(result.referenceResolution); assert.deepEqual(result.teacherAnswers, []);
 });
 
+test('错题照片超过5道大题时，点名题号的补充说明让分析继续', async t => {
+  const f = fixture(t); f.addProblem(); let analyzed = 0;
+  const process = createLibraryAnalysis({ answerStore: f.answerStore, referencesRoot: f.referencesRoot, match: async () => { throw codedError('HOMEWORK_MATCH_SCOPE'); }, analyze: async input => {
+    analyzed++;
+    assert.deepEqual(input.teacherAnswers, []); assert.deepEqual(input.libraryDiagramImages, []);
+    assertModelFallback(input.referenceResolution);
+    assert.match(input.referenceResolution.message, /超过5道完整大题/);
+    assert.ok(!JSON.stringify(input.referenceResolution).includes('C:/private'));
+    return { analysis: { errors: [], referenceProblemId: '' }, referenceSource: 'model' };
+  } });
+  const result = await process({ jobId: randomUUID(), images: ['student.png'], ...matchOptions, note: '只分析第8题' });
+  assert.equal(analyzed, 1);
+  assertModelFallback(result.referenceResolution); assert.deepEqual(result.teacherAnswers, []);
+});
+
+test('错题照片超过5道大题且补充说明未点名题号时，说明写法并保持失败', async t => {
+  const f = fixture(t); f.addProblem(); let analyzed = 0;
+  const process = createLibraryAnalysis({ answerStore: f.answerStore, referencesRoot: f.referencesRoot, match: async () => { throw codedError('HOMEWORK_MATCH_SCOPE'); }, analyze: async () => { analyzed++; return { analysis: { errors: [] } }; } });
+  await assert.rejects(process({ jobId: randomUUID(), images: ['student.png'], ...matchOptions, note: '这是一张卷子' }), error => error.code === 'HOMEWORK_MATCH_SCOPE' && /只分析第8题/.test(error.message) && !error.message.includes('C:/private'));
+  assert.equal(analyzed, 0);
+});
+
 test('答案库整体读取失败仍可自动批改和分析，未调用查库模型', async t => {
   const f = fixture(t); f.addProblem(); let matches = 0, grades = 0, analyses = 0;
   f.answerStore.listProblems = () => { throw new Error('fixture database read failure'); };
