@@ -1,4 +1,11 @@
 const MINUTE = 60_000;
+// A whole paper or a hard geometry question needs more than ten minutes on the
+// deep reasoning levels, so the deadline scales with the effort the user picked.
+const LONG_TURN_EFFORTS = new Set(['high', 'xhigh', 'ultra']);
+
+export function turnBudgetMs(effort) {
+  return LONG_TURN_EFFORTS.has(effort) ? 20 * MINUTE : 10 * MINUTE;
+}
 
 function elapsedText(milliseconds) {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
@@ -60,7 +67,7 @@ export async function runCodexTurn(client, params, options = {}) {
     throw stoppedError(label);
   }
   if (typeof params?.threadId !== 'string' || !params.threadId) throw new TypeError('Codex 调用缺少 threadId');
-  const timeoutMs = positiveDuration(options.timeoutMs, params.effort === 'ultra' ? 20 * MINUTE : 10 * MINUTE, 'timeoutMs');
+  const timeoutMs = positiveDuration(options.timeoutMs, turnBudgetMs(params.effort), 'timeoutMs');
   const idleWarningMs = positiveDuration(options.idleWarningMs, 5 * MINUTE, 'idleWarningMs');
   const progressIntervalMs = positiveDuration(options.progressIntervalMs, 15_000, 'progressIntervalMs');
   const heartbeatMs = positiveDuration(options.heartbeatMs, 30_000, 'heartbeatMs');

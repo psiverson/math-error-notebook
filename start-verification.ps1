@@ -21,7 +21,8 @@ $mathNext = Join-Path $mathRoot 'node_modules/next/dist/bin/next'
 $mathBuildId = Join-Path $mathRoot '.next/BUILD_ID'
 $mathBuildStamp = Join-Path $mathRoot '.next/launcher-source.sha256'
 $mathInputs = @(
-    foreach ($mathDirectory in @('app', 'lib', 'public')) {
+    # verification/ holds the model adapters that are bundled into the server build.
+    foreach ($mathDirectory in @('app', 'lib', 'public', 'verification')) {
         $mathSourcePath = Join-Path $mathRoot $mathDirectory
         if (Test-Path -LiteralPath $mathSourcePath) {
             Get-ChildItem -LiteralPath $mathSourcePath -Recurse -File

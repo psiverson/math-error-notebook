@@ -155,6 +155,16 @@ test('non-Ultra defaults to 10 minutes and reports no observed model activity on
   f.advance(10 * 60_000); await assert.rejects(f.promise, /未收到模型活动/); f.clean();
 });
 
+test('high effort waits twenty minutes so a long paper is not cut off at ten', async () => {
+  const f = fixture({ params: { effort: 'high' } }); await flush();
+  assert.equal(f.calls[0].timeout, 20 * 60_000);
+  let settled = false; f.promise.then(() => { settled = true; }, () => { settled = true; });
+  f.notify('item/reasoning/summaryTextDelta', { delta: 'still working' });
+  f.advance(11 * 60_000); await flush();
+  assert.equal(settled, false);
+  f.final('eventual final'); f.complete(); assert.equal((await f.promise).text, 'eventual final'); f.clean();
+});
+
 test('a pending start RPC is bounded and its eventual rejection stays handled after timeout', async () => {
   let rejectStart;
   const f = fixture({ timeoutMs: 30 }, () => new Promise((resolve, reject) => { rejectStart = reject; }));

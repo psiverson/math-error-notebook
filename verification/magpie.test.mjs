@@ -104,6 +104,8 @@ test('Magpie rejects incomplete output, missing final content and malformed or s
 test('Magpie HTTP, network and timeout failures are actionable and never leak credentials', async () => {
   await assert.rejects(magpieJson(options, injected(async () => new Response(key, { status: 401 }))), error => error.message.includes('401') && !error.message.includes(key));
   await assert.rejects(magpieJson(options, injected(async () => new Response(key, { status: 429 }))), error => error.message.includes('429') && /额度|路由组/.test(error.message) && !error.message.includes(key));
+  await assert.rejects(magpieJson(options, injected(async () => new Response(key, { status: 502 }))), error => error.message.includes('502') && /上游模型连不上/.test(error.message) && !error.message.includes(key));
+  await assert.rejects(magpieJson(options, injected(async () => new Response(key, { status: 499 }))), error => error.message.includes('499') && /Codex 通道/.test(error.message) && !error.message.includes(key));
   await assert.rejects(magpieJson(options, injected(async () => { throw new TypeError(key); })), error => /Magpie 本地网关/.test(error.message) && !error.message.includes(key));
   let fetchSignal;
   await assert.rejects(magpieJson({ ...options, timeout: 10 }, injected((url, init) => {

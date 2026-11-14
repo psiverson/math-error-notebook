@@ -121,6 +121,11 @@ function responseHelp(status) {
     408: 'Magpie 等待上游响应超时',
     413: '图片或请求数据超过网关限制',
     429: '额度耗尽、请求过于频繁，或路由组内没有可用模型',
+    499: '上游模型中断了请求，通常是网络或代理断开，请重试或改用 Codex 通道',
+    500: '上游模型处理失败，请重试或改用 Codex 通道',
+    502: '上游模型连不上，网关无法连接模型服务，请检查网络或代理后重试，或改用 Codex 通道',
+    503: '上游模型暂时不可用，请重试或改用 Codex 通道',
+    504: '上游模型响应超时，请重试或改用 Codex 通道',
   }[status] || 'Magpie 或上游服务暂时不可用，请稍后重试';
 }
 
@@ -273,7 +278,7 @@ export async function magpieJson({
   system,
   prompt,
   schema,
-  timeout = 600000,
+  timeout = 1200000,
   maxOutputTokens = 32768,
   signal,
   onProgress,
