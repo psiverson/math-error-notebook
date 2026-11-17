@@ -146,7 +146,7 @@ test('Magpie routes analysis, five-image segmentation, figure redraw and solutio
     } else if (options.schema.properties.elements) {
       data = { notes: '原题配图', elements: [] };
     } else {
-      data = fixture(options.schema);
+      data = { ...fixture(options.schema), recognizedQuestion: '23. 如图，求证 DE∥BC。' };
     }
     validateOutput(data, options.schema);
     return { data, usage: { total_tokens: 10 }, model, provider: 'minimax-cn' };
@@ -163,6 +163,7 @@ test('Magpie routes analysis, five-image segmentation, figure redraw and solutio
     assert.equal(analysis.analysis.knowledgeCategory, '相似');
     assert.deepEqual(calls[0].images, [image, image]);
     assert.match(calls[0].prompt, /只分析第23题/);
+    assert.match(calls[0].system, /只分析原图印刷的第23题/);
 
     const pages = Array.from({ length: 5 }, (_, index) => ({ id: `page-${index}`, path: image }));
     const segmented = await segmentQuestions({ images: pages, provider: 'magpie', model, effort }, { magpie: adapter });

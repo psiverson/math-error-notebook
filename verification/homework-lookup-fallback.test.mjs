@@ -190,7 +190,11 @@ test('错题查库格式失败后继续独立分析，现有标签分类仍传�
 
 test('错题照片超过5道大题时，点名题号的补充说明让分析继续', async t => {
   const f = fixture(t); f.addProblem(); let analyzed = 0;
-  const process = createLibraryAnalysis({ answerStore: f.answerStore, referencesRoot: f.referencesRoot, match: async () => { throw codedError('HOMEWORK_MATCH_SCOPE'); }, analyze: async input => {
+  const process = createLibraryAnalysis({ answerStore: f.answerStore, referencesRoot: f.referencesRoot, match: async input => {
+    assert.equal(input.targetQuestion, 8);
+    assert.equal(input.note, '只分析第8题');
+    throw codedError('HOMEWORK_MATCH_SCOPE');
+  }, analyze: async input => {
     analyzed++;
     assert.deepEqual(input.teacherAnswers, []); assert.deepEqual(input.libraryDiagramImages, []);
     assertModelFallback(input.referenceResolution);

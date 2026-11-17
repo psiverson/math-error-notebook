@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { analyze, analysisPrompt, analysisRules, analysisSchema, analysisSystem, createAnalysisSchema, labels } from './analysis.mjs';
 import { LocalStore } from './local-store.mjs';
 import { validateOutput } from './qwen.mjs';
+import { analysisTargetQuestion } from '../lib/analysis-target.mjs';
 
 function schemaFixture(schema) {
   if (schema.type === 'object') return Object.fromEntries(Object.entries(schema.properties).map(([name, child]) => [name, schemaFixture(child)]));
@@ -132,4 +133,48 @@ test('dynamic category schema and prompt use renamed catalog only and reject rem
   assert.throws(()=>analysisPrompt('',[],[]),/知识分类/);
   assert.throws(()=>createAnalysisSchema([{name:'AA'},{name:'aa'}]),/重复/);
   assert.throws(()=>createAnalysisSchema([{name:' ',definition:'空名'}]),/无效/);
+});
+
+test('a targeted repeat analysis uses the new question and refuses the previous question on the same image', async () => {
+  const image = 'same-page.jpg';
+  const submitted = [];
+  let recognized = '13. 如图，小明的手距离墙壁1米。';
+  let title = '手影问题';
+  const adapters = {
+    createClient: () => ({
+      initialize: async () => {},
+      models: async () => [{ model: 'fixture', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }],
+      request: async (_method, params) => {
+        submitted.push(params.developerInstructions);
+        return { thread: { id: 'fixture-thread' }, model: 'fixture' };
+      },
+      close: () => {},
+    }),
+    runTurn: async (_client, { input, outputSchema }) => {
+      assert.equal(input.find(item => item.type === 'localImage').path, path.resolve(image));
+      assert.match(input[0].text, /补充说明：只分析第(?:13|17)题/u);
+      return { text: JSON.stringify({ ...schemaFixture(outputSchema), recognizedQuestion: recognized, title }) };
+    },
+  };
+  const options = { images: [image], model: 'fixture', effort: 'high' };
+  await analyze({ ...options, note: '只分析第13题' }, adapters);
+  await assert.rejects(analyze({ ...options, note: '只分析第17题' }, adapters), /指定第17题.*返回了第13题/u);
+  assert.match(submitted[0], /只分析原图印刷的第13题/u);
+  assert.match(submitted[1], /只分析原图印刷的第17题/u);
+  assert.doesNotMatch(submitted[1], /第13题/u);
+
+  recognized = '题号看不清。';
+  await assert.rejects(analyze({ ...options, note: '只分析第17题' }, adapters), /未能从题干核对题号/u);
+  recognized = '１７．已知线段长度，求面积。';
+  title = '第17题：求面积';
+  const result = await analyze({ ...options, note: '只分析第17题' }, adapters);
+  assert.equal(result.analysis.recognizedQuestion, recognized);
+});
+
+test('target scope ignores exclusion notes and does not choose one question from a range', () => {
+  assert.equal(analysisTargetQuestion('仅分析上半页第九题三角比计算题，忽略下方第10题。'), 9);
+  assert.equal(analysisTargetQuestion('参考第13题的解法；请只分析第１７题'), 17);
+  assert.equal(analysisTargetQuestion('分析第13题和第17题'), null);
+  assert.equal(analysisTargetQuestion('分析第13–17题'), null);
+  assert.equal(analysisTargetQuestion('只忽略第13题'), null);
 });

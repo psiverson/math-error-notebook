@@ -41,6 +41,21 @@ test('完整文字题干一致直接本地命中，仅一次读取照片，不�
   }});
   assert.equal(calls,1);assert.equal(result.mode,'library');assert.deepEqual(result.matches.map(x=>[x.problemId,x.version]),[[a.id,2]]);assert.match(result.matches[0].evidence,/全部小问/);
 });
+test('only the selected question can supply a teacher answer, even if the old question exactly matches the library', async () => {
+  const old = answer({ questionNumber: '13' });
+  const target = answer({ questionNumber: '17', commonStem: '已知函数 y=2x+1 的图像经过点P。' });
+  const requested = { ...options, note: '只分析第17题', targetQuestion: 17, candidates: [old, target] };
+  for (const item of [old, target]) {
+    let calls = 0;
+    const result = await matchHomeworkAnswers(requested, { minimax: async input => {
+      assert.equal(++calls, 1);
+      assert.match(input.prompt, /只识别学生原图中印刷的第17题/u);
+      return { data: observation(item) };
+    } });
+    assert.equal(calls, 1);
+    assert.deepEqual(result.matches.map(match => match.problemId), item === target ? [target.id] : []);
+  }
+});
 test('候选允许进入原图核实，但真实缺小问/裁切/数字差异仍不能配库',async()=>{
   const a=answer();
   for(const override of [{complete:false,uncertainties:['照片下方裁切']},{expectedSubquestionLabels:['(1)','(2)']},{commonStem:a.commonStem.replace('-3','9')}]){
