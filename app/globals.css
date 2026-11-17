@@ -557,14 +557,14 @@ input{border:1px solid var(--background);border-radius:7px;padding:10px;color:va
 
 .history-delete:disabled{color:var(--muted);cursor:not-allowed}
 
-.history-pagination{display:flex;justify-content:center;align-items:center;gap:18px;margin:20px 0 8px}
+.table-pagination{display:flex;justify-content:center;align-items:center;gap:18px;margin:20px 0 8px}
 
-.history-pagination span{font-size:12px;color:var(--muted);text-align:center;line-height:1.8}
+.table-pagination span{font-size:12px;color:var(--muted);text-align:center;line-height:1.8}
 
-.history-pagination button{min-width:78px;white-space:nowrap}
+.table-pagination button{min-width:78px;white-space:nowrap}
 
-@media(max-width:650px){.history-pagination{gap:10px;flex-wrap:wrap}
-.history-pagination span{order:-1;flex-basis:100%}
+@media(max-width:650px){.table-pagination{gap:10px;flex-wrap:wrap}
+.table-pagination span{order:-1;flex-basis:100%}
 .history-delete{width:34px;height:34px;top:6px;right:6px}
 .history-entry .history-item{padding-right:49px}
 }

@@ -18,7 +18,7 @@ import { createKeywordMatcher } from '../lib/keyword-search.mjs';
 import { difficultyLevels, difficultyName, matchesDifficulty, questionNumberFrom } from '../lib/difficulty.mjs';
 import { modelDisplayName, selectModelSettings } from '../lib/model-selection.mjs';
 import { providerDisplayName, providerEffortName } from '../lib/provider-display';
-import { HISTORY_PAGE_SIZE, historyPageWindow } from '../lib/history-pagination.mjs';
+import { HISTORY_PAGE_SIZE, historyPageWindow } from '../lib/pagination.mjs';
 import type { Upload, Model, Job, Analysis, AnalysisResult, KnowledgeCategory, ErrorLabel, NotebookRecord, Statistics, QueueState, Provider, Difficulty } from '../lib/types';
 
 const endpoint = '/api/workbench';
@@ -430,7 +430,7 @@ export default function Page() {
               <button className="history-delete" type="button" aria-label={`删除分析记录：${title}`} title={j.status==='running' ? '正在分析，完成后可删除' : j.status==='queued' ? '删除分析记录并取消等待' : '删除分析记录'} disabled={busy || j.status==='running'} onClick={()=>void deleteAnalysis(j)}><span aria-hidden="true">×</span></button>
             </article>;
           })}</div>
-          <nav className="history-pagination" aria-label="分析记录分页">
+          <nav className="table-pagination" aria-label="分析记录分页">
             <button disabled={busy || historyWindow.page===1} onClick={()=>setHistoryPage(historyWindow.page-1)}>上一页</button>
             <span aria-live="polite">第 {historyWindow.page} / {historyWindow.pageCount} 页 · 共 {jobs.length} 条记录（每页 {HISTORY_PAGE_SIZE} 条）</span>
             <button disabled={busy || historyWindow.page===historyWindow.pageCount} onClick={()=>setHistoryPage(historyWindow.page+1)}>下一页</button>

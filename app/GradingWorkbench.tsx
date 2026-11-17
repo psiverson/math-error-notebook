@@ -7,6 +7,7 @@ import type { Model, Provider } from '../lib/types';
 import type { HomeworkImage, HomeworkJob, GradingQuestion } from '../lib/homework-types';
 import './grading.css';
 import { checkinSummary, matchesHomework, filterCheckins, questionOutcome, questionExplanation, checkinDateLabel, checkinsCsv, outcomeSymbol, checkinRows, filterCheckinRows, checkinRowsCsv, isExamJob, displayLabel, totalMinutes } from '../lib/homework-checkin.mjs';
+import { CHECKIN_PAGE_SIZE, checkinPageWindow } from '../lib/pagination.mjs';
 
 const localDate = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
 
@@ -59,6 +60,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   const [checkinDate, setCheckinDate] = useState(localDate), [duration, setDuration] = useState(''), [source, setSource] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState(''), [outcome, setOutcome] = useState('');
+  const [checkinPage, setCheckinPage] = useState(1);
   const [review, setReview] = useState<{ jobId: string; questionLabel: string; outcome: string; reason: string } | null>(null);
   const [reviewError, setReviewError] = useState('');
   const [durationDrafts, setDurationDrafts] = useState<Record<string, string>>({});
@@ -225,6 +227,9 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   const attempts: HomeworkJob[] = filterCheckins(jobs, { search: historySearch, from: dateFrom, to: dateTo, outcome }).filter(item => mode !== 'exam' || isExamJob(item));
   const rows = filterCheckinRows(checkinRows(attempts), { search: historySearch, from: dateFrom, to: dateTo, outcome });
   const questionColumns = Math.max(1, ...rows.map((row: any) => row.cells.length));
+  const checkinWindow = checkinPageWindow(rows.length, checkinPage);
+  const visibleRows = rows.slice(checkinWindow.start, checkinWindow.end);
+  useEffect(() => { if (checkinPage !== checkinWindow.page) setCheckinPage(checkinWindow.page); }, [checkinPage, checkinWindow.page]);
   function exportCheckins() {
     const url = URL.createObjectURL(new Blob([checkinRowsCsv(rows)], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a'); link.href = url; link.download = `答题情况统计-${localDate()}.csv`; link.click();
@@ -273,8 +278,8 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   return <section className="grading-workbench">
     <div className="grading-heading"><h1>{mode === 'exam' ? '整卷批改' : '自动改作业'}</h1><div className="grading-heading-actions">
       <div className="grading-mode-switch" role="group" aria-label="批改模式">
-        <button aria-pressed={mode === 'homework'} onClick={() => { setMode('homework'); clearResult(); }} disabled={locked}>单题批改</button>
-        <button aria-pressed={mode === 'exam'} onClick={() => { setMode('exam'); setChoiceMinutes(''); setWrittenMinutes(''); clearResult(); }} disabled={locked}>整卷批改</button>
+        <button aria-pressed={mode === 'homework'} onClick={() => { setMode('homework'); setCheckinPage(1); clearResult(); }} disabled={locked}>单题批改</button>
+        <button aria-pressed={mode === 'exam'} onClick={() => { setMode('exam'); setChoiceMinutes(''); setWrittenMinutes(''); setCheckinPage(1); clearResult(); }} disabled={locked}>整卷批改</button>
       </div>
       <button onClick={resetInputs} disabled={locked} title="清空当前作业、答案图片及补充说明，历史批改保留">重置本次输入</button>
       <button onClick={onConfigure} disabled={locked}>模型设置</button></div></div>
@@ -311,12 +316,12 @@ export default function GradingWorkbench({ provider, model, effort, models, read
     <section className="grading-checkins" aria-label="作业打卡">
       <div className="grading-counts"><div><span>本周打卡</span><strong>{weekly.days} / 3 天</strong></div><div><span>答题用时</span><strong>{weekly.minutes} 分钟</strong></div><div><span>正确小问</span><strong>{weekly.correct}</strong></div><div><span>错误小问</span><strong>{weekly.incorrect}</strong></div><div><span>待核对 / 未作答</span><strong>{weekly.review} / {weekly.unanswered}</strong></div></div>
       <p className="muted">按周一至周日统计批改完成的打卡；同日多次计一天，同一图片同日重批取最新完成结果。</p>
-      <label className="grading-note">搜索记录<input type="search" value={historySearch} onChange={event => setHistorySearch(event.target.value)} placeholder="搜索错因、题干关键词、来源或日期" /></label>
+      <label className="grading-note">搜索记录<input type="search" value={historySearch} onChange={event => { setHistorySearch(event.target.value); setCheckinPage(1); }} placeholder="搜索错因、题干关键词、来源或日期" /></label>
       <div className="grading-table-filters">
-        <label>开始日期<input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label>
-        <label>结束日期<input type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} /></label>
-        <label>答题情况<select aria-label="答题情况" value={outcome} onChange={event => setOutcome(event.target.value)}><option value="">全部</option>{['正确', '错误', '待核对', '未作答', '无需答题'].map(value => <option key={value}>{value}</option>)}</select></label>
-        <button onClick={() => { setDateFrom(''); setDateTo(''); setOutcome(''); setHistorySearch(''); }}>清除筛选</button>
+        <label>开始日期<input type="date" value={dateFrom} onChange={event => { setDateFrom(event.target.value); setCheckinPage(1); }} /></label>
+        <label>结束日期<input type="date" value={dateTo} onChange={event => { setDateTo(event.target.value); setCheckinPage(1); }} /></label>
+        <label>答题情况<select aria-label="答题情况" value={outcome} onChange={event => { setOutcome(event.target.value); setCheckinPage(1); }}><option value="">全部</option>{['正确', '错误', '待核对', '未作答', '无需答题'].map(value => <option key={value}>{value}</option>)}</select></label>
+        <button onClick={() => { setDateFrom(''); setDateTo(''); setOutcome(''); setHistorySearch(''); setCheckinPage(1); }}>清除筛选</button>
         <button disabled={!attempts.length} onClick={exportCheckins}>导出筛选结果（CSV）</button>
       </div>
       {dateFrom && dateTo && dateFrom > dateTo && <p role="alert" className="alert">开始日期不能晚于结束日期。</p>}
@@ -325,7 +330,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
         <table className="grading-checkin-table">
           <caption>答题情况统计 · {rows.length} 行 · {totalMinutes(rows)} 分钟</caption>
           <thead><tr><th scope="col">打卡日期</th><th scope="col">题号</th><th scope="col">答题时长（分钟）</th><th scope={questionColumns > 1 ? 'colgroup' : 'col'} colSpan={questionColumns}>答题情况</th></tr></thead>
-          <tbody>{rows.map((row: any) => <tr key={row.key}>
+          <tbody>{visibleRows.map((row: any) => <tr key={row.key}>
             <td className="grading-table-date">{checkinDateLabel(row.date)}</td>
             <td><button className="grading-source-link" disabled={locked} onClick={() => openJob(row.job)} title="查看完整批改">{row.title || row.source}</button></td>
             <td className="grading-table-duration">{row.number
@@ -362,6 +367,11 @@ export default function GradingWorkbench({ provider, model, effort, models, read
           </tr>)}</tbody>
         </table>
       </div>
+      {!!rows.length && <nav className="table-pagination" aria-label="答题情况统计分页">
+        <button disabled={locked || checkinWindow.page === 1} onClick={() => setCheckinPage(checkinWindow.page - 1)}>上一页</button>
+        <span aria-live="polite">第 {checkinWindow.page} / {checkinWindow.pageCount} 页 · 共 {rows.length} 行（每页 {CHECKIN_PAGE_SIZE} 行）</span>
+        <button disabled={locked || checkinWindow.page === checkinWindow.pageCount} onClick={() => setCheckinPage(checkinWindow.page + 1)}>下一页</button>
+      </nav>}
       {!attempts.length && <p className="muted">{historySearch || dateFrom || dateTo || outcome ? '没有匹配的打卡记录。' : '填写日期、用时和来源，批改完成后自动录入。'}</p>}
     </section>
     {mode === 'homework' && <>
