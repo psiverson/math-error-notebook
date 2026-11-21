@@ -147,9 +147,9 @@ Windows 自动优先查找 Codex 桌面应用附带的当前 CLI，再查找 PAT
 
 本仓库不含个人错题数据与 API Key，1.jpg 和 4.jpg 为可公开的演示题。
 
-当前源码稳定快照为 [2026-11-01 稳定版](https://github.com/psiverson/math-error-notebook/tree/stable-2026-11-01)。包含界面改版（左侧导航工作台、墨蓝钴蓝配色、状态色改为蓝／紫／红／琥珀）、启动器按源码指纹自动重新构建，以及此前的分析历史分页与删除、自动改作业（跳过未作答小问）、Codex HTTP 连接优化及停止批改。已通过 426 项模拟测试（1 项跳过）、类型检查、生产构建与浏览器界面核对；正式使用仍需人工核对模型结论。此标签保存源码，安装步骤见下文。
+Windows x64 便携包、源码包和 SHA256 校验值见 [最新发布](https://github.com/psiverson/math-error-notebook/releases/latest)。便携包自带 Node.js 与本地依赖，完整解压后双击“启动错题本.cmd”即可使用。模型登录或 API 配置见上文。
 
-已封存的 [2026-10-02 稳定版](https://github.com/psiverson/math-error-notebook/releases/tag/stable-2026-10-02) 提供 Windows x64 便携压缩包和源码包。便携包自带 Node.js 与本地依赖，完整解压后双击“启动错题本.cmd”，无需 npm 安装；Codex 或千问分析仍需自己的登录或 API 配置。便携包是后续分页与分析删除功能之前的版本，个人资料不随发布上传。升级前等待分析和切题完成，停止旧版，再迁移自己的完整 data 目录；下载校验值见发布页的 SHA256SUMS。
+升级前等待分析、切题和批改完成，停止旧版，再把完整的 `data` 文件夹复制到新版目录。
 
 在新电脑安装 Node.js 22 后，下载并解压仓库，在文件夹终端依次运行 `npm ci`、`npm run build`，再双击“启动验证版.cmd”。可使用本机 Magpie、页面内千问 API 配置或旧 MiniMax 配置分析。Codex 通道需另行安装并登录 Codex CLI。
 
