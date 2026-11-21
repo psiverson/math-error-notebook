@@ -12,6 +12,7 @@ import { CHECKIN_PAGE_SIZE, checkinPageWindow } from '../lib/pagination.mjs';
 const localDate = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
 
 const endpoint = '/api/homework';
+const SINGLE_FILE_LIMIT = 5;
 const EXAM_FILE_LIMIT = 20;
 const imageUrl = (id: string) => `${endpoint}?image=${encodeURIComponent(id)}`;
 async function request(options?: RequestInit) {
@@ -52,8 +53,8 @@ type Props = { provider: Provider; model: string; effort: string; models: Model[
   onProvider: (value: Provider) => void; onModel: (value: string) => void; onEffort: (value: string) => void; onConfigure: () => void };
 export default function GradingWorkbench({ provider, model, effort, models, ready, onProvider, onModel, onEffort, onConfigure }: Props) {
   const [images, setImages] = useState<HomeworkImage[]>([]), [jobs, setJobs] = useState<HomeworkJob[]>([]);
-  const [studentId, setStudentId] = useState(''), [teacherIds, setTeacherIds] = useState<string[]>([]), [teacherPage, setTeacherPage] = useState(0);
-  const [answerSource, setAnswerSource] = useState<'auto' | 'images'>('auto');
+  const [studentIds, setStudentIds] = useState<string[]>([]), [studentPage, setStudentPage] = useState(0);
+  const [teacherIds, setTeacherIds] = useState<string[]>([]), [teacherPage, setTeacherPage] = useState(0);
   const [selectedJobId, setSelectedJobId] = useState(''), [note, setNote] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [filter, setFilter] = useState('all');
   const [stopping, setStopping] = useState(false);
@@ -70,10 +71,12 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   const [showMarks, setShowMarks] = useState(true), [zoom, setZoom] = useState(100), [modalImage, setModalImage] = useState<string | null>(null);
   const [focusedQuestion, setFocusedQuestion] = useState('');
   const loaded = useRef(false), selectedRef = useRef(''), inputs = useRef<{ student: HTMLInputElement | null; teacher: HTMLInputElement | null }>({ student: null, teacher: null });
+  const studentUploadMode = useRef<'new' | 'append'>('new');
   const examInputs = useRef<{ student: HTMLInputElement | null; teacher: HTMLInputElement | null; paper: HTMLInputElement | null }>({ student: null, teacher: null, paper: null });
   const stoppingRef = useRef(false), submissionRef = useRef(false), refreshVersion = useRef(0);
   const dialog = useRef<HTMLDialogElement>(null), studentViewer = useRef<HTMLDivElement>(null);
   const job = jobs.find(item => item.id === selectedJobId), result = job?.result?.grading;
+  const previousReference = job?.answerSource === 'auto' || job?.answerSource === 'library' ? job : undefined;
   const running = Boolean(job && ['queued', 'running'].includes(job.status));
   const locked = busy || running || stopping;
   const selectedModel = models.find(item => item.model === model);
@@ -86,8 +89,11 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       setWrittenMinutes(item.exam.writtenMinutes == null ? '' : String(item.exam.writtenMinutes));
     }
     try { localStorage.removeItem('math-homework-draft'); } catch {}
-    selectedRef.current = item.id; setSelectedJobId(item.id); setStudentId(item.studentImageId); setTeacherIds(item.teacherImageIds); setTeacherPage(0); setNote(item.note); setFilter('all'); setFocusedQuestion('');
-    setAnswerSource(item.answerSource === 'auto' || item.answerSource === 'library' ? 'auto' : 'images');
+    setStudentIds(item.exam ? [] : item.studentImageIds ?? [item.studentImageId]);
+    setTeacherIds(item.exam ? [] : item.teacherImageIds);
+    showStudentPage(0);
+    setTeacherPage(0);
+    selectedRef.current = item.id; setSelectedJobId(item.id); setNote(item.note); setFilter('all'); setFocusedQuestion('');
   }
   async function refresh() {
     const version = ++refreshVersion.current;
@@ -99,41 +105,71 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       try {
           const draft = JSON.parse(localStorage.getItem('math-homework-draft') || '{}');
           if (data.jobs.length && !draft.freshInput) { openJob(data.jobs[0]); return; }
-          if (data.images.some((item: HomeworkImage) => item.id === draft.studentId && item.role === 'student')) setStudentId(draft.studentId);
-          if (Array.isArray(draft.teacherIds)) setTeacherIds(draft.teacherIds.filter((id: string) => data.images.some((item: HomeworkImage) => item.id === id && item.role === 'teacher')).slice(0, 5));
+          const restoreImages = (ids: unknown[], role: 'student' | 'teacher') =>
+            [...new Set(ids.filter((id): id is string => typeof id === 'string' && data.images.some((item: HomeworkImage) => item.id === id && item.role === role)))].slice(0, SINGLE_FILE_LIMIT);
+          setStudentIds(restoreImages(Array.isArray(draft.studentIds) ? draft.studentIds : [draft.studentId], 'student'));
+          if (draft.answerSource !== 'auto' && Array.isArray(draft.teacherIds)) setTeacherIds(restoreImages(draft.teacherIds, 'teacher'));
           if (typeof draft.note === 'string') setNote(draft.note);
           if (typeof draft.checkinDate === 'string') setCheckinDate(draft.checkinDate);
           if (typeof draft.duration === 'string') setDuration(draft.duration);
           if (typeof draft.source === 'string') setSource(draft.source);
-          if (draft.answerSource === 'auto' || draft.answerSource === 'images') setAnswerSource(draft.answerSource);
-          else if (draft.teacherIds?.length) setAnswerSource('images');
         } catch { if (data.jobs.length) openJob(data.jobs[0]); }
     }
   }
   useEffect(() => { void refresh().catch(e => setError(e.message)); const timer = setInterval(() => void refresh().catch(e => setError(e.message)), 2000); return () => clearInterval(timer); }, []);
-  useEffect(() => { if (loaded.current && !selectedJobId) try { localStorage.setItem('math-homework-draft', JSON.stringify({ studentId, teacherIds, note, answerSource, checkinDate, duration, source, freshInput:true })); } catch {} }, [studentId, teacherIds, note, answerSource, selectedJobId, checkinDate, duration, source]);
+  useEffect(() => { if (loaded.current && !selectedJobId) try { localStorage.setItem('math-homework-draft', JSON.stringify({ studentIds, teacherIds, note, checkinDate, duration, source, freshInput:true })); } catch {} }, [studentIds, teacherIds, note, selectedJobId, checkinDate, duration, source]);
   useEffect(() => { if (modalImage) dialog.current?.showModal(); }, [modalImage]);
   function clearResult() { selectedRef.current = ''; setSelectedJobId(''); setFocusedQuestion(''); setFilter('all'); }
   function resetTeacher() {
     if (locked || submissionRef.current) return;
-    clearResult(); setTeacherIds([]); setTeacherPage(0); setAnswerSource('auto'); setError('');
+    clearResult(); setTeacherIds([]); setTeacherPage(0); setError('');
   }
   function resetInputs() {
     if (locked || submissionRef.current) return;
-    resetTeacher(); setStudentId(''); setNote(''); setZoom(100); setShowMarks(true);
+    resetTeacher(); setStudentIds([]); showStudentPage(0); setNote(''); setZoom(100); setShowMarks(true);
     setExamStudentIds([]); setExamTeacherIds([]); setExamPaperIds([]); clearResult();
     setCheckinDate(localDate()); setDuration(''); setSource(''); setChoiceMinutes(''); setWrittenMinutes('');
   }
-  async function upload(role: 'student' | 'teacher', files: File[]) {
+  function chooseStudentPhotos(uploadMode: 'new' | 'append') {
+    studentUploadMode.current = uploadMode;
+    inputs.current.student?.click();
+  }
+  function showStudentPage(page: number) {
+    setStudentPage(page);
+    studentViewer.current?.scrollTo(0, 0);
+  }
+  function removeStudentPhoto(id: string) {
+    if (locked || submissionRef.current) return;
+    const remaining = studentIds.filter(photoId => photoId !== id);
+    setStudentIds(remaining);
+    showStudentPage(Math.max(0, Math.min(studentPage, remaining.length - 1)));
+    clearResult();
+    setError('');
+  }
+  async function upload(role: 'student' | 'teacher', files: File[], uploadMode: 'new' | 'append' = 'new') {
     if (locked || submissionRef.current || !files.length) return;
-    if (files.length > (role === 'student' ? 1 : 5)) { setError(role === 'student' ? '作业请选择一张图片' : '教师答案最多5张图片'); return; }
+    const append = role === 'student' && uploadMode === 'append';
+    if (files.length + (append ? studentIds.length : 0) > SINGLE_FILE_LIMIT) {
+      setError(role === 'student' ? '同一道题最多5张图片，请先移出不需要的图片' : '老师答案最多5张图片'); return;
+    }
     submissionRef.current = true; setBusy(true); setError('');
     try {
       const form = new FormData(); form.append('role', role); files.forEach(file => form.append('images', file));
       const data = await request({ method: 'POST', body: form });
-      setImages(old => [...data.images, ...old]); clearResult();
-      if (role === 'student') setStudentId(data.images[0].id);
-      else { setTeacherIds(data.images.map((image: HomeworkImage) => image.id)); setTeacherPage(0); }
+      ++refreshVersion.current;
+      const uploaded: HomeworkImage[] = data.images;
+      const ids = uploaded.map(image => image.id);
+      setImages(old => [...uploaded, ...old]); clearResult();
+      if (role === 'student') {
+        if (!append && studentIds.length) {
+          setTeacherIds([]); setTeacherPage(0);
+          if (selectedJobId) { setSource(''); setDuration(''); setNote(''); }
+        }
+        setStudentIds(append ? [...studentIds, ...ids] : ids);
+        showStudentPage(append ? studentIds.length : 0);
+      } else {
+        setTeacherIds(ids); setTeacherPage(0);
+      }
     } catch (e) { setError(e instanceof Error ? e.message : '图片上传失败'); } finally { submissionRef.current = false; setBusy(false); }
   }
   async function uploadExam(role: 'student' | 'teacher' | 'paper', files: File[]) {
@@ -184,10 +220,13 @@ export default function GradingWorkbench({ provider, model, effort, models, read
     </section>;
   }
   async function start() {
-    if (locked || submissionRef.current) return;
+    if (locked || submissionRef.current || !studentIds.length) return;
     submissionRef.current = true; setBusy(true); setError(''); ++refreshVersion.current;
     try {
-      const data = await request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'grade', studentImageId: studentId, teacherImageIds: answerSource === 'images' ? teacherIds : [], answerSource, provider, model, effort, note, checkin: { date: checkinDate, durationMinutes: Number(duration), source } }) });
+      const data = await request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        action: 'grade', studentImageIds: studentIds, teacherImageIds: teacherIds, provider, model, effort, note,
+        checkin: { date: checkinDate, durationMinutes: Number(duration), source },
+      }) });
       ++refreshVersion.current; setJobs(old => [data.job, ...old.filter(item=>item.id!==data.job.id)]); openJob(data.job);
     } catch (e) { setError(e instanceof Error ? e.message : '批改提交失败'); } finally { submissionRef.current = false; setBusy(false); }
   }
@@ -212,17 +251,28 @@ export default function GradingWorkbench({ provider, model, effort, models, read
     const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a'); link.href = url; link.download = '作业批改结果.txt'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  function scrollToStudentRegion(y: number) {
+    const viewer = studentViewer.current;
+    const height = viewer?.querySelector('img')?.clientHeight;
+    if (viewer && height) viewer.scrollTop = Math.max(0, height * y - 60);
+  }
   function locate(question: GradingQuestion) {
-    setFocusedQuestion(question.questionLabel); setShowMarks(true);
     const region = question.studentRegions[0];
+    if (!region) return;
+    const page = region.pageIndex ?? 0;
+    if (!studentIds[page]) return;
+    setFocusedQuestion(question.questionLabel); setShowMarks(true);
+    if (page !== studentPage) showStudentPage(page);
+    else scrollToStudentRegion(region.y);
     studentViewer.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    if (region && studentViewer.current) {
-      const image = studentViewer.current.querySelector('img');
-      studentViewer.current.scrollTop = Math.max(0, (image?.clientHeight || 0) * region.y - 60);
-    }
   }
   const questions = result?.questions.filter(q => filter === 'all' || filter === 'unanswered' && isUnanswered(q) || !isUnanswered(q) && (filter === 'incorrect' && q.status.startsWith('incorrect_') || filter === 'different' && q.methodComparison === 'different' || filter === 'review' && q.status === 'needs_review')) || [];
   const markers = showMarks ? result?.questions.filter(q => !isUnanswered(q) && (!focusedQuestion || q.questionLabel === focusedQuestion)) || [] : [];
+  const activeStudentId = studentIds[studentPage];
+  const focusedY = markers.find(question => question.questionLabel === focusedQuestion)?.studentRegions.find(region => (region.pageIndex ?? 0) === studentPage)?.y;
+  useEffect(() => {
+    if (focusedY !== undefined) scrollToStudentRegion(focusedY);
+  }, [activeStudentId, focusedQuestion, focusedY]);
   const weekly = checkinSummary(jobs, localDate());
   const attempts: HomeworkJob[] = filterCheckins(jobs, { search: historySearch, from: dateFrom, to: dateTo, outcome }).filter(item => mode !== 'exam' || isExamJob(item));
   const rows = filterCheckinRows(checkinRows(attempts), { search: historySearch, from: dateFrom, to: dateTo, outcome });
@@ -260,19 +310,88 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   }
   const history = jobs.filter(item => matchesHomework(item, historySearch));
   function imageColumn(role: 'student' | 'teacher') {
-    const ids = role === 'student' ? (studentId ? [studentId] : []) : teacherIds;
-    const id = role === 'student' ? ids[0] : ids[teacherPage];
+    const isStudent = role === 'student';
+    const ids = isStudent ? studentIds : teacherIds;
+    const page = isStudent ? studentPage : teacherPage;
+    const id = ids[page];
     const image = images.find(item => item.id === id);
-    return <section className={`grading-source ${role}`} aria-label={role === 'student' ? '手写作业' : '老师答案'}>
-      <header><h2>{role === 'student' ? '手写作业' : '老师答案'}</h2><div>{ids.length > 1 && <select aria-label="教师答案页码" value={teacherPage} onChange={e => setTeacherPage(Number(e.target.value))}>{ids.map((_, i) => <option key={i} value={i}>第 {i + 1} 页 / {ids.length}</option>)}</select>}{id && <button title="查看完整原图" onClick={() => setModalImage(id)}>查看原图</button>}{role === 'teacher' && id && <button disabled={locked} title="清空上次选择的老师答案，改用自动查库" onClick={resetTeacher}>重置</button>}<button disabled={locked} onClick={() => inputs.current[role]?.click()}>{id ? '更换图片' : '上传图片'}</button></div></header>
-      <input hidden ref={node => { inputs.current[role] = node; }} type="file" accept="image/jpeg,image/png,image/webp" multiple={role === 'teacher'} aria-label={role === 'student' ? '上传手写作业' : '上传老师答案'} onChange={e => { void upload(role, Array.from(e.target.files || [])); e.target.value = ''; }} />
-      <div className={`grading-image-viewport ${id ? '' : 'vacant'}`} ref={role === 'student' ? studentViewer : undefined} tabIndex={0}
-        onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void upload(role, Array.from(e.dataTransfer.files)); }}
-        onPaste={e => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); void upload(role, files); } }}>
-        {id ? <div className="grading-image-sheet" style={{ width: `${zoom}%` }}><img src={imageUrl(id)} alt={role === 'student' ? '孩子手写作业原图' : '老师答案原图'} />{role === 'student' && markers.flatMap(q => q.studentRegions.map((region, i) => <div key={`${q.questionLabel}-${i}`} className={`grading-mark ${q.status}`} style={{ left: `${region.x * 100}%`, top: `${region.y * 100}%`, width: `${region.w * 100}%`, height: `${region.h * 100}%` }} title={`${q.questionLabel}：${q.statusLabel}`}><span>{q.questionLabel} · {q.statusLabel}</span></div>))}</div>
-          : <button className="grading-upload" disabled={locked} onClick={() => inputs.current[role]?.click()}><span className="grading-upload-symbol" aria-hidden="true">＋</span>{role === 'student' ? '选择手写作业' : '选择老师答案'}</button>}
-      </div>
-      <p className="grading-source-name" title={image?.name}>{image?.name || '尚未上传'}</p>
+    const title = isStudent ? '题目与作答' : '老师答案';
+    return <section className={`grading-source ${role}`} aria-label={title}>
+      <header>
+        <h2>{title}</h2>
+        <span className="muted">{isStudent ? `${ids.length} / ${SINGLE_FILE_LIMIT} 张`
+          : id ? '答案比对' : previousReference?.teacherAnswers?.length ? '历史库内参考' : 'AI 独立批改'}</span>
+      </header>
+      <input hidden ref={node => { inputs.current[role] = node; }} type="file" accept="image/jpeg,image/png,image/webp" multiple
+        aria-label={`选择${title}图片`} onChange={event => {
+          void upload(role, Array.from(event.target.files || []), isStudent ? studentUploadMode.current : 'new');
+          event.target.value = '';
+        }} />
+      <button type="button" className="upload-zone grading-upload-zone" disabled={locked}
+        onClick={() => isStudent ? chooseStudentPhotos('new') : inputs.current.teacher?.click()}
+        onDragOver={event => event.preventDefault()}
+        onDrop={event => { event.preventDefault(); void upload(role, Array.from(event.dataTransfer.files)); }}
+        onPaste={event => {
+          const files = Array.from(event.clipboardData.files);
+          if (files.length) { event.preventDefault(); void upload(role, files); }
+        }}>
+        <span aria-hidden="true">＋</span>
+        <strong>{isStudent ? '上传新的一道题' : id ? '更换老师答案' : '上传老师答案（可选）'}</strong>
+      </button>
+      {id && <>
+        <div className="grading-photo-actions">
+          {ids.length > 1 && <select aria-label={isStudent ? '作业图片页码' : '教师答案页码'} value={page}
+            onChange={event => isStudent ? showStudentPage(Number(event.target.value)) : setTeacherPage(Number(event.target.value))}>
+            {ids.map((photoId, index) => <option key={photoId} value={index}>第 {index + 1} 张</option>)}
+          </select>}
+          <button type="button" onClick={() => setModalImage(id)}>查看原图</button>
+          {isStudent ? <>
+            <button type="button" disabled={locked || ids.length >= SINGLE_FILE_LIMIT} onClick={() => chooseStudentPhotos('append')}>＋ 为当前题追加图片</button>
+            <button type="button" disabled={locked} onClick={() => removeStudentPhoto(id)}>移出本题</button>
+          </> : <button type="button" disabled={locked} onClick={resetTeacher}>清空答案</button>}
+        </div>
+        <div className="grading-image-viewport" ref={isStudent ? studentViewer : undefined} tabIndex={0} aria-label={`${title}预览`}
+          onDragOver={event => event.preventDefault()}
+          onDrop={event => { event.preventDefault(); void upload(role, Array.from(event.dataTransfer.files), isStudent ? 'append' : 'new'); }}
+          onPaste={event => {
+            const files = Array.from(event.clipboardData.files);
+            if (files.length) { event.preventDefault(); void upload(role, files, isStudent ? 'append' : 'new'); }
+          }}>
+          <div className="grading-image-sheet" style={{ width: `${zoom}%` }}>
+            <img key={id} src={imageUrl(id)} alt={`${title}第${page + 1}张`} onLoad={() => {
+              if (isStudent && focusedY !== undefined) scrollToStudentRegion(focusedY);
+            }} />
+            {isStudent && markers.flatMap(question => question.studentRegions.map((region, index) => (region.pageIndex ?? 0) === page && (
+              <div key={`${question.questionLabel}-${index}`} className={`grading-mark ${question.status}`}
+                style={{ left: `${region.x * 100}%`, top: `${region.y * 100}%`, width: `${region.w * 100}%`, height: `${region.h * 100}%` }}
+                title={`${question.questionLabel}：${question.statusLabel}`}><span>{question.questionLabel} · {question.statusLabel}</span></div>
+            )))}
+          </div>
+        </div>
+        {image && <p className="grading-source-name" title={image.name}>{image.name}</p>}
+      </>}
+      {!isStudent && previousReference?.referenceResolution && <details className="grading-past-reference">
+        <summary>上次保存的批改依据</summary>
+        <div className="grading-reference-content">
+          <p className={`grading-reference-summary ${previousReference.referenceResolution.mode}`}>{previousReference.referenceResolution.message}</p>
+          {previousReference.referenceResolution.queries?.map((text, index) => <p className="muted" key={`query-${index}`}>{text}</p>)}
+          {previousReference.referenceResolution.unmatched?.map((text, index) => <p className="grading-match-evidence" key={`unmatched-${index}`}>{text}</p>)}
+          {(previousReference.teacherAnswers || []).map(answer => <article className="grading-library-answer" key={answer.id}>
+            <h3>{answer.title}</h3><p className="muted">{answer.source} · 版本 {answer.version}</p>
+            <MathText text={answer.commonStem} />
+            <details><summary>参考答案与过程</summary>{answer.subquestions.map(subquestion => <div key={subquestion.id}>
+              <strong>{subquestion.label || '整题'}</strong><MathText text={subquestion.prompt} />
+              <MathText text={subquestion.answer} /><MathText text={subquestion.solution} />
+            </div>)}{answer.sharedSolution && <MathText text={answer.sharedSolution} />}</details>
+            {previousReference.referenceResolution?.matches.find(match => match.problemId === (answer.problemId || answer.id))?.evidence
+              && <p className="grading-match-evidence">匹配依据：{previousReference.referenceResolution.matches.find(match => match.problemId === (answer.problemId || answer.id))?.evidence}</p>}
+          </article>)}
+          {!!previousReference.libraryDiagrams?.length && <div className="grading-reference-diagrams">{previousReference.libraryDiagrams.map(diagram => (
+            <figure key={diagram.id}><img src={`${endpoint}?referenceJob=${encodeURIComponent(previousReference.id)}&diagram=${diagram.index}`} alt={diagram.name} />
+              <figcaption>{diagram.name} · 原稿第 {diagram.pageNumber} 页</figcaption></figure>
+          ))}</div>}
+        </div>
+      </details>}
     </section>;
   }
   return <section className="grading-workbench">
@@ -385,23 +504,12 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       <label>模型<select value={model} disabled={locked || !models.length} onChange={e => onModel(e.target.value)}>{!models.length && <option value="">正在读取模型</option>}{models.map(item => <option key={item.model} value={item.model}>{modelDisplayName(item)}</option>)}</select></label>
       <label>思考深度<select value={effort} disabled={locked || !models.length} onChange={e => onEffort(e.target.value)}>{selectedModel?.supportedReasoningEfforts.map(item => <option key={item.reasoningEffort} value={item.reasoningEffort}>{providerEffortName(provider,item.reasoningEffort)}</option>)}</select></label>
       <div className="grading-actions">
-        <button className="primary grading-start" onClick={() => void start()} disabled={locked || !ready || !model || !effort || !studentId || answerSource === 'images' && !teacherIds.length}>{busy ? '正在提交' : stopping ? '正在停止' : running ? '正在批改' : job?.result ? '重新批改' : '开始批改'}</button>
+        <button className="primary grading-start" onClick={() => void start()} disabled={locked || !ready || !model || !effort || !studentIds.length}>{busy ? '正在提交' : stopping ? '正在停止' : running ? '正在批改' : job?.result ? '重新批改' : '开始批改'}</button>
         {running && <button className="grading-stop" onClick={() => void stop()} disabled={busy || stopping} title="停止当前批改，可更换答案后重新开始">{stopping ? '正在停止…' : '停止批改'}</button>}
       </div>
     </div>
-    <fieldset className="grading-reference-mode" disabled={locked}><legend>批改依据</legend><label><input type="radio" name="homework-answer-source" value="auto" checked={answerSource === 'auto'} onChange={() => { clearResult(); setAnswerSource('auto'); }} />自动查找答案库，未匹配时由 AI 批改</label><label><input type="radio" name="homework-answer-source" value="images" checked={answerSource === 'images'} onChange={() => { clearResult(); setAnswerSource('images'); }} />使用上传的老师答案图片</label><p>自动模式无需上传老师答案。只查找已核对的库内题目，按来源、题干与条件确认匹配。</p></fieldset>
     <div className="grading-view-controls"><label><input type="checkbox" checked={showMarks} onChange={e => { setShowMarks(e.target.checked); setFocusedQuestion(''); }} />作答标注</label><label>缩放<input type="range" min="100" max="250" step="10" value={zoom} onChange={e => setZoom(Number(e.target.value))} /><output>{zoom}%</output></label>{focusedQuestion && <button onClick={() => setFocusedQuestion('')}>全部标注</button>}</div>
-    <div className="grading-image-pair">{imageColumn('student')}{answerSource === 'images' ? imageColumn('teacher') : <section className="grading-source grading-library-reference" aria-label="自动批改依据">
-      <header><h2>老师答案库与 AI 批改</h2></header>
-      <div className="grading-reference-content">
-        {!job?.referenceResolution && <p className="muted">{running ? '正在读取作业题干并查找库内答案…' : '上传作业并开始批改后，自动查找对应题目。匹配到已核对答案时直接使用；未找到可靠匹配时，模型独立推导并核对作答。'}</p>}
-        {job?.referenceResolution && <p className={`grading-reference-summary ${job.referenceResolution.mode}`} role="status">{job.referenceResolution.message}</p>}
-        {job?.referenceResolution && (!!job.referenceResolution.queries?.length || !!job.referenceResolution.unmatched?.length) && <details><summary>查看查库记录与未匹配原因</summary>{job.referenceResolution.queries?.map((text, index) => <p className="muted" key={`query-${index}`}>{text}</p>)}{job.referenceResolution.unmatched?.map((text, index) => <p className="grading-match-evidence" key={`unmatched-${index}`}>{text}</p>)}</details>}
-        {(job?.teacherAnswers || []).map(answer => <article className="grading-library-answer" key={answer.id || answer.problemId}><h3>{answer.title}</h3><p className="muted">{answer.source} · 原卷第 {answer.questionNumber || '未标注'} 题 · 已核对版本 {answer.version}</p><MathText text={answer.commonStem} /><details><summary>查看本次使用的参考答案与过程</summary>{answer.subquestions.map(subquestion => <div key={subquestion.id}><strong>{subquestion.label || '整题'}</strong><MathText text={subquestion.prompt} /><small>参考答案</small><MathText text={subquestion.answer} /><small>解答过程</small><MathText text={subquestion.solution} /></div>)}{answer.sharedSolution && <MathText text={answer.sharedSolution} />}</details>{job?.referenceResolution?.matches.find(match => match.problemId === (answer.problemId || answer.id))?.evidence && <p className="grading-match-evidence">匹配依据：{job?.referenceResolution?.matches.find(match => match.problemId === (answer.problemId || answer.id))?.evidence}</p>}</article>)}
-        {!!job?.libraryDiagrams?.length && <div className="grading-reference-diagrams">{job?.libraryDiagrams?.map(diagram => <figure key={diagram.id}><img src={`${endpoint}?referenceJob=${encodeURIComponent(job?.id || '')}&diagram=${diagram.index}`} alt={diagram.name} /><figcaption>{diagram.name} · 原稿第 {diagram.pageNumber} 页</figcaption></figure>)}</div>}
-        {job?.referenceResolution?.mode === 'model' && <p className="grading-match-evidence">本次参考答案由 AI 推导，结果中标为“AI参考答案”。</p>}
-      </div>
-    </section>}</div>
+    <div className="grading-image-pair">{imageColumn('student')}{imageColumn('teacher')}</div>
     <label className="grading-note">来源或补充说明<textarea rows={2} maxLength={3000} value={note} disabled={locked} onChange={e => { clearResult(); setNote(e.target.value); }} placeholder="例如：2024徐汇一模第24题；只批改已作答部分，划掉的是草稿" /></label>
     {error && <p className="alert" role="alert">{error}</p>}
     {job && ['queued', 'running', 'failed', 'cancelled'].includes(job.status) && <p className={job.status === 'failed' ? 'alert' : 'notice'} role="status">{job.message}</p>}
@@ -409,7 +517,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       <header><div><h2>{result.title}</h2><p>{providerDisplayName(job?.result?.provider)} · {job?.result?.model} · {providerEffortName(job?.result?.provider,job?.result?.effort || '')} · {new Date(job?.result?.analyzedAt || '').toLocaleString('zh-CN')}</p></div><div><button onClick={exportReport}>导出结果</button><button onClick={() => window.print()}>打印结果</button></div></header>
       <div className="grading-counts"><div><span>小问</span><strong>{result.summary.total}</strong></div><div className="correct"><span>正确</span><strong>{result.summary.correct}</strong></div><div className="incorrect"><span>错误</span><strong>{result.summary.incorrect}</strong></div><div className="different"><span>方法不同</span><strong>{result.summary.differentMethod}</strong></div><div className="review"><span>待核对</span><strong>{result.summary.needsReview}</strong></div><div className="unanswered"><span>未作答</span><strong>{result.summary.unanswered ?? result.questions.filter(isUnanswered).length}</strong></div></div>
       {result.questions.some(q => !q.submissionStatus) && <p className="notice">这是旧版批改结果。重新批改后，会跳过未作答的小问。</p>}
-      {(!result.pairMatches || result.pairNote) && <p className={result.pairMatches ? 'notice' : 'alert'}>{result.pairNote || '作业与老师答案不匹配，请重新选择'}</p>}
+      {(!result.pairMatches || result.pairNote) && <p className={result.pairMatches ? 'notice' : 'alert'}>{result.pairNote || (job?.answerSource === 'model' ? '题干或作答图片需要核对' : '作业与老师答案不匹配，请重新选择')}</p>}
       {!!result.uncertainReadings.length && <div className="grading-uncertain">{result.uncertainReadings.map((text, i) => <MathText key={i} text={text} />)}</div>}
       <div className="grading-filters" role="group" aria-label="筛选批改结果">{[['all', '全部'], ['incorrect', '错误'], ['different', '方法不同'], ['review', '待核对'], ['unanswered', '未作答']].map(([value, label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
       <div className="grading-question-list">{questions.map(question => <QuestionResult key={question.questionLabel} question={question} onLocate={() => locate(question)} />)}{!questions.length && <p className="muted">没有符合筛选条件的小问。</p>}</div>

@@ -64,10 +64,15 @@ async function handlePOST(request: Request) {
       return Response.json({ job: queue.cancel(body.jobId) });
     }
     if (body.action !== 'grade') throw new Error('未知批改操作');
-    if (['teacherAnswers', 'libraryDiagramImages', 'libraryDiagrams', 'referenceResolution', 'snapshots', 'preparedReferences'].some(key => Object.hasOwn(body, key))) throw new Error('批改仅接受教师答案库编号，不接受客户端答案正文或图形路径');
+    if (body.answerSource === 'library' || ['teacherProblemIds', 'teacherAnswers', 'libraryDiagramImages', 'libraryDiagrams', 'referenceResolution', 'snapshots', 'preparedReferences'].some(key => Object.hasOwn(body, key))) {
+      throw new Error('批改仅接受上传的答案图片，不接受客户端提供的库题、答案正文或图形路径');
+    }
     const config = await connection(body.provider);
     if (!config.authenticated || !config.models.some(item => item.model === body.model && item.supportedReasoningEfforts.some(e => e.reasoningEffort === body.effort))) throw new Error('请检查模型连接和思考深度');
-    const job = await store.addJob({ studentImageId: body.studentImageId, teacherImageIds: body.teacherImageIds, teacherProblemIds: body.teacherProblemIds, answerSource: body.answerSource, provider: body.provider, model: body.model, effort: body.effort, note: body.note, checkin: body.checkin, exam: body.exam });
+    const job = await store.addJob({
+      studentImageId: body.studentImageId, studentImageIds: body.studentImageIds, teacherImageIds: body.teacherImageIds,
+      provider: body.provider, model: body.model, effort: body.effort, note: body.note, checkin: body.checkin, exam: body.exam,
+    });
     void queue.run();
     return Response.json({ job });
   } catch (error) { return failure(error); }

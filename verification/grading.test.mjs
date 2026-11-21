@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { gradingSchema, gradingPrompt, normalizeGrading, isUnanswered, summarizeGradingQuestions } from '../lib/homework-grading.mjs';
 import { validateOutput } from './qwen.mjs';
+import { gradeHomework } from './grading.mjs';
 import { HomeworkStore, createHomeworkQueue } from '../lib/homework-store.mjs';
 
 const question = (answerComparison = 'correct', methodComparison = 'same', extra = {}) => ({
@@ -166,6 +167,46 @@ test('队列保留左右图片顺序，失败后继续下一份并保存结果',
     return { grading: normalizeGrading(raw(question())) };
   });
   await queue.run(); const jobs = store.listJobs(); assert.equal(calls, 2); assert.equal(jobs.find(x => x.id === first.id).status, 'failed'); assert.equal(jobs.find(x => x.id === second.id).status, 'completed');
+});
+
+test('单题批改按顺序发送并保存五张学生图，作答标注关联到正确的照片', async t => {
+  const { store, params, db, root } = fixture(t);
+  const studentImageIds = [params.studentImageId, ...Array.from({ length: 4 }, (_, index) =>
+    store.addImage('student', `作答${index + 2}.png`, store.imageBytes(params.studentImageId)).id)];
+  const settings = { ...params, provider: 'qwen', studentImageIds };
+  assert.throws(() => store.addJob({ ...settings, studentImageIds: [...studentImageIds, params.teacherImageIds[0]] }), /1至5/);
+  assert.throws(() => store.addJob({ ...settings, studentImageIds: [studentImageIds[0], studentImageIds[0]] }), /不重复/);
+  assert.throws(() => store.addJob({ ...settings, studentImageIds: [studentImageIds[0], params.teacherImageIds[0]] }), /角色/);
+  assert.throws(() => store.addJob({ ...settings, studentImageIds: studentImageIds.slice(1) }), /首图/);
+
+  const independent = store.addJob({ ...settings, teacherImageIds: [] });
+  const compared = store.addJob(settings);
+  const studentPaths = studentImageIds.map(id => store.imagePath(id));
+  const marked = raw(question('correct', 'same', { studentRegions: [
+    { x: .1, y: .2, w: .3, h: .2, pageIndex: 1 }, { x: .2, y: .5, w: .4, h: .2, pageIndex: 4 },
+  ] }));
+  const seen = [];
+  const queue = createHomeworkQueue(store, input => gradeHomework(input, { qwen: async options => {
+    seen.push(input.id);
+    assert.deepEqual(options.images, input.id === independent.id ? studentPaths : [...studentPaths, store.imagePath(params.teacherImageIds[0])]);
+    assert.match(options.prompt, /前5张图是同一道大题/);
+    assert.match(options.prompt, input.id === independent.id ? /用印刷题干和图形独立求解/ : /第6张起是老师答案/);
+    assert.throws(() => validateOutput(raw(question()), options.schema), /studentRegions/);
+    const invalid = structuredClone(marked);
+    invalid.questions[0].studentRegions[0].pageIndex = 5;
+    assert.throws(() => validateOutput(invalid, options.schema), /pageIndex/);
+    return { data: marked };
+  } }));
+  await queue.run();
+  assert.deepEqual(seen, [independent.id, compared.id]);
+  const reopened = new HomeworkStore(db, root);
+  for (const task of [independent, compared]) {
+    const saved = reopened.getJob(task.id);
+    assert.equal(saved.status, 'completed', saved.message);
+    assert.deepEqual(saved.studentImageIds, studentImageIds);
+    assert.deepEqual(saved.result.grading.questions[0].studentRegions.map(region => region.pageIndex), [1, 4]);
+    assert.equal(saved.result.grading.questions[0].referenceSource, task.id === independent.id ? 'model' : undefined);
+  }
 });
 
 test('独立读取的源小问编号重复或为空时拒绝批改',()=>{

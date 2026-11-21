@@ -245,23 +245,35 @@ function routeFor(store, queue, connection) {
   return exports;
 }
 
-test('HTTP自动批改只收ID，拒绝客户端答案正文；安全GET返回冻结PNG', async t => {
-  const { store, settings, addProblem } = await fixture(t);
+test('新批改按上传答案选择方式，历史批改仍可读取冻结参考图形', async t => {
+  const { store, settings, addProblem, teacher, bytes } = await fixture(t);
   const problem = addProblem();
+  const historical = await store.addJob({ ...settings, answerSource: 'library', teacherProblemIds: [problem.id] });
+  const secondStudentPage = store.addImage('student', '作答.png', bytes);
+  const studentImageIds = [settings.studentImageId, secondStudentPage.id];
   let runs = 0, connections = 0;
   const route = routeFor(store, { run: () => { runs++; }, cancel: id => store.cancelJob(id) }, async () => { connections++; return { authenticated: true, models: [{ model: settings.model, supportedReasoningEfforts: [{ reasoningEffort: settings.effort }] }] }; });
   const post = body => route.POST(new Request('http://localhost:3210/api/homework', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'grade', ...settings, ...body }) }));
   const rejected = await post({ answerSource: 'auto', teacherAnswers: [{ commonStem: '伪造参考答案' }] });
   assert.equal(rejected.status, 400); assert.match((await rejected.json()).error, /不接受客户端/); assert.equal(connections, 0);
-  const auto = await post({ answerSource: 'auto' });
-  assert.equal(auto.status, 200); assert.equal((await auto.json()).job.answerSource, 'auto');
-  const library = await post({ answerSource: 'library', teacherProblemIds: [problem.id] });
-  const job = (await library.json()).job;
-  assert.equal(library.status, 200); assert.equal(runs, 2);
-  const image = await route.GET(new Request(`http://localhost:3210/api/homework?referenceJob=${job.id}&diagram=0`));
+  const oldLibraryRequest = await post({ answerSource: 'library', teacherProblemIds: [problem.id] });
+  assert.equal(oldLibraryRequest.status, 400); assert.equal(connections, 0);
+  const independent = await post({ studentImageIds, answerSource: 'auto' });
+  assert.equal(independent.status, 200);
+  const independentJob = (await independent.json()).job;
+  assert.equal(independentJob.answerSource, 'model');
+  assert.deepEqual(independentJob.studentImageIds, studentImageIds);
+  assert.equal(store.references(independentJob.id), undefined);
+  const compared = await post({ studentImageIds, teacherImageIds: [teacher.id] });
+  assert.equal(compared.status, 200); assert.equal(runs, 2);
+  const comparedJob = (await compared.json()).job;
+  assert.deepEqual(comparedJob.teacherImageIds, [teacher.id]);
+  assert.deepEqual(comparedJob.studentImageIds, studentImageIds);
+  assert.equal(store.references(comparedJob.id), undefined);
+  const image = await route.GET(new Request(`http://localhost:3210/api/homework?referenceJob=${historical.id}&diagram=0`));
   assert.equal(image.status, 200); assert.equal(image.headers.get('Content-Type'), 'image/png');
-  assert.deepEqual(Buffer.from(await image.arrayBuffer()), store.diagramBytes(job.id, 0));
-  for (const query of [`referenceJob=${job.id}&diagram=../0`, `referenceJob=${job.id}&diagram=00`, `referenceJob=${job.id}&diagram=10`, 'referenceJob=../outside&diagram=0', 'diagram=0']) {
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), store.diagramBytes(historical.id, 0));
+  for (const query of [`referenceJob=${historical.id}&diagram=../0`, `referenceJob=${historical.id}&diagram=00`, `referenceJob=${historical.id}&diagram=10`, 'referenceJob=../outside&diagram=0', 'diagram=0']) {
     assert.equal((await route.GET(new Request(`http://localhost:3210/api/homework?${query}`))).status, 400);
   }
 });

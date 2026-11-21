@@ -14,16 +14,16 @@ export type GradingQuestion = {
   questionLabel: string; questionStem?: string; studentAnswer: string; teacherAnswer: string; studentMethod: string; teacherMethod: string;
   answerComparison: 'correct' | 'incorrect' | 'uncertain' | 'not_compared'; methodComparison: 'same' | 'different' | 'uncertain' | 'not_compared'; methodValidity: 'valid' | 'invalid' | 'uncertain' | 'not_compared';
   answerReason: string; methodReason: string; correction: string; uncertainReadings: string[];
-  studentRegions: { x: number; y: number; w: number; h: number }[];
+  studentRegions: { x: number; y: number; w: number; h: number; pageIndex?: number }[];
   status: string; statusLabel: string; processWarning: boolean;
 };
 export type HomeworkResult = { provider: string; model: string; effort: string; analyzedAt: string; referenceResolution?: HomeworkReferenceResolution; grading: {
   title: string; pairMatches: boolean; pairNote: string; uncertainReadings: string[]; questions: GradingQuestion[];
   summary: { total: number; correct: number; incorrect: number; differentMethod: number; needsReview: number; unanswered?: number; notRequired?: number; compared?: number };
 } };
-export type HomeworkJob = { id: string; studentImageId: string; teacherImageIds: string[]; provider: string; model: string; effort: string; note: string; status: string; message: string; createdAt: string; result: HomeworkResult | null;
+export type HomeworkJob = { id: string; studentImageId: string; studentImageIds: string[]; teacherImageIds: string[]; provider: string; model: string; effort: string; note: string; status: string; message: string; createdAt: string; result: HomeworkResult | null;
   checkin?: { date: string; durationMinutes: number; source: string } | null;
   exam?: { studentImageIds: string[]; paperImageIds: string[]; choiceMinutes: number | null; writtenMinutes: number | null; questionMinutes?: Record<string, number> } | null;
-  answerSource?: 'images' | 'auto' | 'library'; teacherAnswers?: (AnswerProblem & { problemId?: string })[];
+  answerSource?: 'images' | 'model' | 'auto' | 'library'; teacherAnswers?: (AnswerProblem & { problemId?: string })[];
   referenceResolution?: HomeworkReferenceResolution; libraryDiagrams?: HomeworkLibraryDiagram[];
 };
