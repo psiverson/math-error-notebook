@@ -5,7 +5,8 @@ import path from 'node:path';
 import os from 'node:os';
 import sharp from 'sharp';
 import { LocalStore } from './local-store.mjs';
-import { applyUploadedFigure, ensureAutomaticFigures, figureBatchStatus, pendingFigureJobs, startFigureBatch } from '../lib/automatic-figures.mjs';
+import { applyUploadedFigure, ensureAutomaticFigures, figureAutomaticStatus, figureBatchStatus, figureChannelFor, packGeminiFigureBatches, pendingFigureJobs, startFigureBatch } from '../lib/automatic-figures.mjs';
+import { redrawFiguresBatch } from './redraw.mjs';
 import { figureStore, figureData } from '../lib/figures.mjs';
 
 async function fixture(t) {
@@ -209,4 +210,141 @@ test('a photo the model refuses is remembered instead of asked again',async t=>{
   assert.equal(calls,1);
   await assert.rejects(ensureAutomaticFigures(store,job,'如图，求BD',{generate,force:true}),/只有手绘草图/);
   assert.equal(calls,2);
+});
+
+test('figureAutomaticStatus reports saved, pending, ready, and failed without calling any model', async t => {
+  const { store, job } = await fixture(t);
+  assert.equal(figureAutomaticStatus(store, job, '如图，求BD').status, 'saved');
+  figureStore(store).save(job.id, []);
+  assert.equal(figureAutomaticStatus(store, job, '如图，求BD').status, 'pending');
+  await assert.rejects(ensureAutomaticFigures(store, job, '如图，求BD', { generate: async () => ({ status: 'uncertain', notes: '模糊', figures: [] }) }));
+  const failed = figureAutomaticStatus(store, job, '如图，求BD');
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.ready, false);
+  await ensureAutomaticFigures(store, job, '如图，求BD', { generate: async () => result(), force: true });
+  const ready = figureAutomaticStatus(store, job, '如图，求BD');
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.ready, true);
+});
+
+test('figureChannelFor applies explicit Gemini model and effort overrides', () => {
+  const channel = figureChannelFor(
+    { provider: 'codex', model: 'gpt-5', effort: 'high' },
+    { provider: 'gemini', model: 'gemini-3.1-pro-preview', effort: 'medium' },
+  );
+  assert.deepEqual(channel, { provider: 'gemini', model: 'gemini-3.1-pro-preview', effort: 'medium' });
+});
+
+test('packGeminiFigureBatches groups multiple questions up to question and image limits', async t => {
+  const { store, image, bytes } = await fixture(t);
+  const img2 = store.addImage('two.png', bytes);
+  const img3 = store.addImage('three.png', bytes);
+  const entries = [
+    { job: { id: 'j1', imageIds: [image.id] }, question: '如图1' },
+    { job: { id: 'j2', imageIds: [image.id, img2.id] }, question: '如图2' },
+    { job: { id: 'j3', imageIds: [img3.id] }, question: '如图3' },
+  ];
+  // Shared image.id is deduplicated: 3 questions with 3 unique images fit in 1 batch when limit >= 3.
+  const oneChunk = packGeminiFigureBatches(entries, store, { maxQuestions: 8, maxImages: 12 });
+  assert.equal(oneChunk.length, 1);
+  assert.equal(oneChunk[0].length, 3);
+  // With maxImages=2, j1+j2 use {image, img2} (2 images), j3 starts a second chunk.
+  const twoChunks = packGeminiFigureBatches(entries, store, { maxQuestions: 8, maxImages: 2 });
+  assert.equal(twoChunks.length, 2);
+  assert.equal(twoChunks[0].length, 2);
+  assert.equal(twoChunks[1].length, 1);
+});
+
+test('redrawFiguresBatch deduplicates shared photos and remaps global imageIndex to local index', async t => {
+  const { store, image, bytes } = await fixture(t);
+  const image2 = store.addImage('second.png', bytes);
+  let sentImageCount = 0;
+  const response = await redrawFiguresBatch(
+    [
+      { images: [store.imagePath(image.id)], question: '如图1', title: '第1题' },
+      { images: [store.imagePath(image.id), store.imagePath(image2.id)], question: '如图2', title: '第2题' },
+    ],
+    'gemini-4-neon',
+    'high',
+    'gemini',
+    {
+      gemini: async opts => {
+        sentImageCount = opts.images.length;
+        return {
+          data: {
+            results: [
+              { itemIndex: 0, status: 'ready', notes: 'ok1', figures: [{ imageIndex: 0, elements: result().figures[0].elements }] },
+              { itemIndex: 1, status: 'ready', notes: 'ok2', figures: [{ imageIndex: 1, elements: result().figures[0].elements }] },
+            ],
+          },
+        };
+      },
+    },
+  );
+  assert.equal(sentImageCount, 2);
+  assert.equal(response.results.length, 2);
+  assert.equal(response.results[0].figures[0].imageIndex, 0);
+  assert.equal(response.results[1].figures[0].imageIndex, 1);
+});
+
+test('startFigureBatch with gemini groups multiple questions in one call and falls back on batch failure', async t => {
+  const { store, job } = await fixture(t);
+  const job2 = store.addJob({ imageIds: job.imageIds, model: 'test', effort: 'low', note: '' });
+  const job3 = store.addJob({ imageIds: job.imageIds, model: 'test', effort: 'low', note: '' });
+  const now = new Date().toISOString();
+  const update = store.db.prepare("UPDATE jobs SET status='completed',result_json=? WHERE id=?");
+  const confirm = store.db.prepare("INSERT INTO confirmed_problems(job_id,primary_category,confirmed_at,updated_at,difficulty) VALUES(?,?,?,?,'medium')");
+  [job, job2, job3].forEach((item, idx) => {
+    update.run(JSON.stringify({ analysis: { title: `合并题${idx + 1}`, recognizedQuestion: '如图，求BD的长。' } }), item.id);
+    confirm.run(item.id, 'cat', now, now);
+  });
+  store.state = store.readState();
+
+  const batchCalls = [];
+  const started = startFigureBatch(store, {
+    provider: 'gemini',
+    model: 'gemini-3.1-pro-preview',
+    effort: 'medium',
+    jobIds: [job.id, job2.id, job3.id],
+    generateBatch: async (items, model, effort, provider) => {
+      batchCalls.push({ count: items.length, model, effort, provider });
+      return {
+        results: items.map((_, itemIndex) => ({
+          itemIndex,
+          status: 'ready',
+          notes: `batch-${itemIndex}`,
+          figures: [{ imageIndex: 0, elements: result().figures[0].elements }],
+        })),
+      };
+    },
+  });
+  assert.equal(started.batchMode, 'grouped');
+  assert.equal(started.total, 3);
+  while (figureBatchStatus().running) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(batchCalls.length, 1);
+  assert.deepEqual(batchCalls[0], { count: 3, model: 'gemini-3.1-pro-preview', effort: 'medium', provider: 'gemini' });
+  assert.equal(figureBatchStatus().done, 3);
+  assert.equal(figureBatchStatus().failed, 0);
+
+  // Now verify fallback when batch call fails on new jobs.
+  const job4 = store.addJob({ imageIds: job.imageIds, model: 'test', effort: 'low', note: '' });
+  const job5 = store.addJob({ imageIds: job.imageIds, model: 'test', effort: 'low', note: '' });
+  [job4, job5].forEach((item, idx) => {
+    update.run(JSON.stringify({ analysis: { title: `回退题${idx + 1}`, recognizedQuestion: '如图，求CE的长。' } }), item.id);
+    confirm.run(item.id, 'cat', now, now);
+  });
+  store.state = store.readState();
+  let singleCalls = 0;
+  startFigureBatch(store, {
+    provider: 'gemini',
+    model: 'gemini-4-neon',
+    effort: 'high',
+    jobIds: [job4.id, job5.id],
+    generateBatch: async () => { throw new Error('模拟合并调用失败'); },
+    generate: async () => { singleCalls += 1; return result(); },
+  });
+  while (figureBatchStatus().running) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(singleCalls, 2);
+  assert.equal(figureBatchStatus().done, 2);
+  assert.equal(figureBatchStatus().failed, 0);
 });

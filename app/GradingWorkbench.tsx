@@ -416,7 +416,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       </fieldset>
       <p className="muted">两组用时可留空，批改完成后可在下方逐题填写时间。</p>
       <div className="grading-controls">
-        <label>批改通道<select value={provider} disabled={locked} onChange={e => onProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
+        <label>批改通道<select value={provider} disabled={locked} onChange={e => onProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="gemini">Gemini · Google AI 订阅 (Antigravity)</option><option value="qwen">千问 API</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
         <label>模型<select value={model} disabled={locked || !models.length} onChange={e => onModel(e.target.value)}>{!models.length && <option value="">正在读取模型</option>}{models.map(item => <option key={item.model} value={item.model}>{modelDisplayName(item)}</option>)}</select></label>
         <label>思考深度<select value={effort} disabled={locked || !models.length} onChange={e => onEffort(e.target.value)}>{selectedModel?.supportedReasoningEfforts.map(item => <option key={item.reasoningEffort} value={item.reasoningEffort}>{providerEffortName(provider, item.reasoningEffort)}</option>)}</select></label>
         <div className="grading-actions">
@@ -500,7 +500,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       <label>题目来源<input maxLength={200} value={source} placeholder="例如：2025年长宁一模 第25题" onChange={event => { clearResult(); setSource(event.target.value); }} /></label>
     </fieldset>
     <div className="grading-controls">
-      <label>批改通道<select value={provider} disabled={locked} onChange={e => onProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
+      <label>批改通道<select value={provider} disabled={locked} onChange={e => onProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="gemini">Gemini · Google AI 订阅 (Antigravity)</option><option value="qwen">千问 API</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
       <label>模型<select value={model} disabled={locked || !models.length} onChange={e => onModel(e.target.value)}>{!models.length && <option value="">正在读取模型</option>}{models.map(item => <option key={item.model} value={item.model}>{modelDisplayName(item)}</option>)}</select></label>
       <label>思考深度<select value={effort} disabled={locked || !models.length} onChange={e => onEffort(e.target.value)}>{selectedModel?.supportedReasoningEfforts.map(item => <option key={item.reasoningEffort} value={item.reasoningEffort}>{providerEffortName(provider,item.reasoningEffort)}</option>)}</select></label>
       <div className="grading-actions">

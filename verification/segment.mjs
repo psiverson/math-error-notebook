@@ -5,6 +5,7 @@ import { runCodexTurn } from './codex-turn.mjs';
 import { qwenJson } from './qwen.mjs';
 import { minimaxJson } from './minimax.mjs';
 import { magpieJson } from './magpie.mjs';
+import { geminiJson } from './gemini.mjs';
 
 const string={type:'string'}, coordinate={type:'number',minimum:0,maximum:1};
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
@@ -50,7 +51,7 @@ async function codexSegment({images,model,effort,note,onProgress}) {
 
 export async function segmentQuestions({images,provider,model,effort,note='',onProgress=()=>{}}, adapters={}) {
   if(!Array.isArray(images)||!images.length||images.length>5)throw new Error('批量切题需要1至5张照片');
-  const remote=provider==='magpie'?(adapters.magpie || magpieJson):provider==='minimax'?(adapters.minimax || minimaxJson):(adapters.qwen || qwenJson);
-  const raw=['qwen','minimax','magpie'].includes(provider)?(await remote({images:images.map(image=>image.path),model,effort,system,prompt:prompt(note,images.length),schema:segmentationSchema,onProgress})).data:provider==='codex'?await codexSegment({images,model,effort,note,onProgress}):(()=>{throw new Error('分析通道无效');})();
+  const remote=provider==='gemini'?(adapters.gemini || geminiJson):provider==='magpie'?(adapters.magpie || magpieJson):provider==='minimax'?(adapters.minimax || minimaxJson):(adapters.qwen || qwenJson);
+  const raw=['qwen','minimax','magpie','gemini'].includes(provider)?(await remote({images:images.map(image=>image.path),model,effort,system,prompt:prompt(note,images.length),schema:segmentationSchema,onProgress})).data:provider==='codex'?await codexSegment({images,model,effort,note,onProgress}):(()=>{throw new Error('分析通道无效');})();
   return mapDetectedCandidates(raw,images);
 }

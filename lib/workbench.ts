@@ -8,6 +8,8 @@ import { publicMiniMaxSettings, refreshMiniMaxSettings } from '../verification/m
 import { miniMaxModels } from './minimax-models';
 import { listMagpieModels, publicMagpieSettings } from '../verification/magpie.mjs';
 import { magpieModels } from './magpie-models';
+import { listGeminiModels, publicGeminiSettings } from '../verification/gemini.mjs';
+import { geminiModels } from './gemini-models';
 import { aiScheduler } from './ai-scheduler.mjs';
 import path from 'node:path';
 import { createLibraryAnalysis } from './analysis-answer-library.mjs';
@@ -17,6 +19,7 @@ type Runtime = { store: LocalStore; analysisQueue?: ReturnType<typeof createAnal
 const shared = globalThis as typeof globalThis & { mathWorkbench?: Runtime };
 export const workbench: Runtime = shared.mathWorkbench ??= { store: new LocalStore('data'), models: [], cachedAt: 0, authenticated: false };
 let magpieCache: { models: Model[]; cachedAt: number } | undefined;
+let geminiCache: { models: Model[]; cachedAt: number; tierName?: string } | undefined;
 const queue = workbench.analysisQueue ??= createAnalysisQueue({ store: workbench.store, analyze:(options:any)=>aiScheduler.run(async()=>{
   // Initialize lazily to avoid the answer-library/workbench module cycle.
   const { answerLibraryWorkbench } = await import('./answer-library-workbench');
@@ -25,6 +28,18 @@ const queue = workbench.analysisQueue ??= createAnalysisQueue({ store: workbench
 }, {onWaiting:options.onProgress}) });
 
 export async function connection(provider='codex', force=false) {
+  if(provider==='gemini'){
+    if(!force && geminiCache && Date.now()-geminiCache.cachedAt<60000){
+      const label = geminiCache.tierName ? `Gemini (${geminiCache.tierName}) 已连接` : 'Gemini · Antigravity 已连接';
+      return {authenticated:geminiCache.models.length>0,models:geminiCache.models,message:geminiCache.models.length?label:'Antigravity CLI 未返回可用模型'};
+    }
+    const items=await listGeminiModels();
+    const tierName = (items as { tierName?: string }).tierName || '';
+    const models=geminiModels(items,publicGeminiSettings().model);
+    geminiCache={models,cachedAt:Date.now(),tierName};
+    const label = tierName ? `Gemini (${tierName}) 已连接` : 'Gemini · Antigravity 已连接';
+    return {authenticated:models.length>0,models,message:models.length?label:'Antigravity CLI 未返回可用模型，请确认已完成 Google 账号登录'};
+  }
   if(provider==='magpie'){
     if(!force && magpieCache && Date.now()-magpieCache.cachedAt<60000)return {authenticated:magpieCache.models.length>0,models:magpieCache.models,message:magpieCache.models.length?'Magpie 已连接':'Magpie 没有可用的视觉模型'};
     const items=await listMagpieModels();

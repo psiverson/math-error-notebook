@@ -7,19 +7,33 @@ import { checkLocalRequest } from '../../../verification/local-store.mjs';
 import { cropBytes, drawingSvg, figureData, figureStore } from '../../../lib/figures.mjs';
 import { redrawFigure } from '../../../verification/redraw.mjs';
 import { aiScheduler } from '../../../lib/ai-scheduler.mjs';
-import { applyAnswerFigures, applyUploadedFigure, ensureAutomaticFigures, figureBatchStatus, startFigureBatch, stopFigureBatch } from '../../../lib/automatic-figures.mjs';
+import { applyAnswerFigures, applyUploadedFigure, ensureAutomaticFigures, figureAutomaticStatus, figureBatchStatus, startFigureBatch, stopFigureBatch } from '../../../lib/automatic-figures.mjs';
 import { answerLibraryWorkbench } from '../../../lib/answer-library-workbench';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const active = new Set<string>();
+const VALID_PROVIDERS = ['codex','gemini','qwen','minimax','magpie'];
+function parseOptionalModel(value:unknown) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || value.length > 200) throw new Error('配图模型参数无效');
+  return value;
+}
+function parseOptionalEffort(value:unknown) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || value.length > 32) throw new Error('配图思考深度参数无效');
+  return value;
+}
 async function handleGET(request:Request) {
   try {
     checkLocalRequest(request);
     if(new URL(request.url).searchParams.get('batch')==='1') return Response.json(figureBatchStatus(),{headers:{'Cache-Control':'no-store'}});
     const jobId=new URL(request.url).searchParams.get('job');
-    if(!jobId || !workbench.store.state.jobs.some(j=>j.id===jobId)) throw new Error('题目不存在');
+    const job=jobId ? workbench.store.effectiveJob(jobId) : null;
+    if(!jobId || !job) throw new Error('题目不存在');
     const figures=figureStore(workbench.store).get(jobId);
-    return Response.json({figures,previews:await Promise.all(figures.map((f:Parameters<typeof figureData>[1])=>figureData(workbench.store,f)))},{headers:{'Cache-Control':'no-store'}});
+    const question=job.result?.analysis?.recognizedQuestion || '';
+    const automatic=figureAutomaticStatus(workbench.store,job,question);
+    return Response.json({figures,previews:await Promise.all(figures.map((f:Parameters<typeof figureData>[1])=>figureData(workbench.store,f))),automatic},{headers:{'Cache-Control':'no-store'}});
   } catch(e) {return Response.json({error:e instanceof Error?e.message:'读取失败'},{status:400});}
 }
 async function handlePOST(request:Request) {
@@ -44,12 +58,14 @@ async function handlePOST(request:Request) {
       const jobIds=body.jobIds;
       if(!Array.isArray(jobIds)||!jobIds.length||jobIds.length>200||new Set(jobIds).size!==jobIds.length||jobIds.some((id:unknown)=>typeof id!=='string'||!id||id.length>100))throw new Error('请选择 1–200 道不同的题目后再补齐配图');
       const provider=body.provider;
-      if(provider && !['codex','qwen','minimax','magpie'].includes(provider))throw new Error('配图通道无效');
+      if(provider && !VALID_PROVIDERS.includes(provider))throw new Error('配图通道无效');
+      const model=parseOptionalModel(body.model);
+      const effort=parseOptionalEffort(body.effort);
       const placeholders=jobIds.map(()=>'?').join(',');
       const confirmed=new Set<string>();
       for(const row of workbench.store.db.prepare(`SELECT job_id FROM confirmed_problems WHERE job_id IN (${placeholders})`).all(...jobIds) as {job_id:string}[])confirmed.add(row.job_id);
       if(confirmed.size!==jobIds.length)throw new Error('所选题目已不在错题库，请刷新后重新选择');
-      return Response.json(startFigureBatch(workbench.store,{provider,answerStore:answerLibraryWorkbench.store,jobIds}));
+      return Response.json(startFigureBatch(workbench.store,{provider,model,effort,answerStore:answerLibraryWorkbench.store,jobIds}));
     }
     if(body.action==='stop') return Response.json(stopFigureBatch());
     const job=workbench.store.state.jobs.find(j=>j.id===body.jobId);
@@ -57,7 +73,11 @@ async function handlePOST(request:Request) {
     if(body.action==='automatic') {
       const question=body.question ?? workbench.store.effectiveJob(job).result!.analysis.recognizedQuestion;
       if(typeof question!=='string' || !question.trim() || question.length>20000)throw new Error('题干无效');
-      const data=await ensureAutomaticFigures(workbench.store,job,question,{force:body.force===true,answerStore:answerLibraryWorkbench.store});
+      const provider=body.provider;
+      if(provider && !VALID_PROVIDERS.includes(provider))throw new Error('配图通道无效');
+      const model=parseOptionalModel(body.model);
+      const effort=parseOptionalEffort(body.effort);
+      const data=await ensureAutomaticFigures(workbench.store,job,question,{force:body.force===true,provider,model,effort,answerStore:answerLibraryWorkbench.store});
       return Response.json({...data,previews:await Promise.all(data.figures.map((f:Parameters<typeof figureData>[1])=>figureData(workbench.store,f)))});
     }
     if(body.action==='answer') {

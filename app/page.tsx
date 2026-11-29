@@ -113,8 +113,20 @@ export default function Page() {
   const [paperTexts, setPaperTexts] = useState<Record<string,string>>({});
   const [paperTextVersions, setPaperTextVersions] = useState<Record<string,number>>({});
   const [figureBusy, setFigureBusy] = useState<Record<string,boolean>>({});
-  const [figureBatch, setFigureBatch] = useState<{running:boolean;total:number;done:number;failed:number;current:string;errors:string[];items:{jobId:string;title:string;status:'queued'|'running'|'completed'|'failed'}[]}|null>(null);
-  const [figureProvider, setFigureProvider] = useState('');
+  const [figureBatch, setFigureBatch] = useState<{running:boolean;total:number;done:number;failed:number;current:string;errors:string[];batchMode?:'grouped'|'single';maxBatchQuestions?:number;items:{jobId:string;title:string;status:'queued'|'running'|'completed'|'failed'}[]}|null>(null);
+  const [figureProvider, setFigureProvider] = useState<Provider | null>(null);
+  const [geminiFigureModels, setGeminiFigureModels] = useState<Model[]>([]);
+  const [figureModel, setFigureModel] = useState('');
+  const [figureEffort, setFigureEffort] = useState('');
+  const [geminiFigureLoading, setGeminiFigureLoading] = useState(false);
+  const geminiFigureFetched = useRef(false);
+  const activeFigureProvider: Provider = figureProvider ?? provider;
+  const activeFigureModel = activeFigureProvider === 'gemini'
+    ? (figureModel || (provider === 'gemini' ? model : ''))
+    : (activeFigureProvider === provider ? model : '');
+  const activeFigureEffort = activeFigureProvider === 'gemini'
+    ? (figureEffort || (provider === 'gemini' ? effort : ''))
+    : (activeFigureProvider === provider ? effort : '');
   const libraryMatcher = createKeywordMatcher(libraryQuery);
   const filteredRecords = records.filter(r => {
     const found = jobs.find(value => value.id === r.jobId);
@@ -205,7 +217,7 @@ export default function Page() {
   }
   async function connect(target=providerRef.current, force=false) {
     const request=++connectionRequest.current;
-    setConnection(target==='codex'?'正在连接 Codex':`正在读取${providerDisplayName(target)}配置`);setConnectionReady(false);setModels([]);setModel('');
+    setConnection(target==='codex'?'正在连接 Codex':target==='gemini'?'正在连接 Antigravity CLI':`正在读取${providerDisplayName(target)}配置`);setConnectionReady(false);setModels([]);setModel('');
     setError('');
     try {
       const data = await api(`${endpoint}?connection=1&provider=${target}${force?'&refresh=1':''}`);
@@ -215,11 +227,11 @@ export default function Page() {
       const choice=providerModelChoice(data.models,saved,target);
       setModels(data.models);setModel(choice.model);setEffort(choice.effort);
       if(choice.model)rememberChoice(target,choice);
-      setConnectionReady(data.authenticated);setConnection(target==='codex'?(data.authenticated ? 'Codex 已连接' : '请先在本机 Codex 中登录'):(target==='minimax'||target==='magpie')&&!data.authenticated&&data.message?data.message:`${providerDisplayName(target)}${data.authenticated?'已配置':'未配置'}`);
+      setConnectionReady(data.authenticated);setConnection(target==='codex'?(data.authenticated ? 'Codex 已连接' : '请先在本机 Codex 中登录'):target==='gemini'?(data.authenticated ? (data.message || 'Gemini · Antigravity 已连接') : (data.message || '请先在终端运行 agy 登录 Google AI 账号')):(target==='minimax'||target==='magpie')&&!data.authenticated&&data.message?data.message:`${providerDisplayName(target)}${data.authenticated?'已配置':'未配置'}`);
     }
-    catch (e) {if(request!==connectionRequest.current||target!==providerRef.current)return; setConnection(target==='codex'?'Codex 连接失败':`${providerDisplayName(target)}配置读取失败`); setError(e instanceof Error ? e.message : '连接失败'); }
+    catch (e) {if(request!==connectionRequest.current||target!==providerRef.current)return; setConnection(target==='codex'?'Codex 连接失败':target==='gemini'?'Antigravity CLI 连接失败':`${providerDisplayName(target)}配置读取失败`); setError(e instanceof Error ? e.message : '连接失败'); }
   }
-  function changeProvider(target:Provider){providerRef.current=target;setProvider(target);setError('');try{localStorage.setItem('math-model-provider',target);}catch{}void connect(target);}
+  function changeProvider(target:Provider){providerRef.current=target;setProvider(target);setFigureProvider(null);setError('');try{localStorage.setItem('math-model-provider',target);}catch{}void connect(target);}
   useEffect(() => { void refresh().then(data => {
     try {
       const saved = JSON.parse(localStorage.getItem('math-error-draft-images') || '[]');
@@ -227,7 +239,7 @@ export default function Page() {
       setNote(localStorage.getItem('math-error-draft-note') || '');
     } catch {}
     setDraftReady(true);
-  }).catch(e => setError(e.message)); let initial:Provider='codex';try{const saved=localStorage.getItem('math-model-provider');if(saved==='qwen'||saved==='minimax'||saved==='magpie')initial=saved;}catch{}providerRef.current=initial;setProvider(initial);void connect(initial); }, []);
+  }).catch(e => setError(e.message)); let initial:Provider='codex';try{const saved=localStorage.getItem('math-model-provider');if(saved==='gemini'||saved==='qwen'||saved==='minimax'||saved==='magpie')initial=saved;}catch{}providerRef.current=initial;setProvider(initial);void connect(initial); }, []);
   useEffect(() => {
     if (!draftReady || selectedJob !== null) return;
     try {
@@ -237,6 +249,30 @@ export default function Page() {
   }, [selectedIds, selectedJob, note, draftReady]);
   useEffect(() => { const timer = setInterval(() => { if (!deletingJob.current) void refresh().catch(e => setError(e.message)); }, jobs.some(j => ['queued','running'].includes(j.status)) ? 2000 : 5000); return () => clearInterval(timer); }, [jobs.some(j => ['queued','running'].includes(j.status))]);
   useEffect(() => { if (zoom) dialogRef.current?.showModal(); }, [zoom]);
+  useEffect(() => {
+    if (provider === 'gemini' && models.length) {
+      setGeminiFigureModels(models);
+      geminiFigureFetched.current = true;
+      setFigureModel(current => (current && models.some(item => item.model === current)) ? current : model);
+      setFigureEffort(current => current || effort);
+    }
+  }, [provider, models, model, effort]);
+  useEffect(() => {
+    if (tab !== 'library' || activeFigureProvider !== 'gemini' || geminiFigureModels.length || geminiFigureFetched.current) return;
+    geminiFigureFetched.current = true;
+    let alive = true;
+    setGeminiFigureLoading(true);
+    void api(`${endpoint}?connection=1&provider=gemini`).then(data => {
+      if (!alive || !Array.isArray(data.models) || !data.models.length) return;
+      setGeminiFigureModels(data.models);
+      let saved: unknown;
+      try { saved = JSON.parse(localStorage.getItem('math-model-choice-gemini') || 'null'); } catch {}
+      const choice = providerModelChoice(data.models, saved, 'gemini');
+      setFigureModel(current => (current && data.models.some((item: Model) => item.model === current)) ? current : choice.model);
+      setFigureEffort(current => current || choice.effort);
+    }).catch(() => { geminiFigureFetched.current = false; }).finally(() => { if (alive) setGeminiFigureLoading(false); });
+    return () => { alive = false; };
+  }, [tab, activeFigureProvider, geminiFigureModels.length]);
   useEffect(() => {
     if (!figureBatch?.running) return;
     const timer = setTimeout(async () => {
@@ -249,9 +285,23 @@ export default function Page() {
     if(!jobIds.length){setError('请先选择要补齐配图的题目');return;}
     setBusy(true); setError('');
     try {
-      const data = await api('/api/figures', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'batch', provider: figureProvider || undefined, jobIds }) });
+      const data = await api('/api/figures', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'batch',
+          provider: activeFigureProvider,
+          model: activeFigureModel || undefined,
+          effort: activeFigureEffort || undefined,
+          jobIds,
+        }),
+      });
       setFigureBatch(data);
-      setMessage(data.total ? `已开始补齐所选 ${data.total} 道题的配图，每题单独调用一次模型。` : '所选题目需要补齐的配图都已就绪。');
+      setMessage(data.total
+        ? (data.batchMode === 'grouped'
+          ? `已开始补齐所选 ${data.total} 道题的配图（Antigravity CLI 最多每批合并识别 ${data.maxBatchQuestions || 8} 题）。`
+          : `已开始补齐所选 ${data.total} 道题的配图。`)
+        : '所选题目需要补齐的配图都已就绪。');
     } catch (e) { setError(e instanceof Error ? e.message : '批量配图失败'); }
     finally { setBusy(false); }
   }
@@ -396,11 +446,11 @@ export default function Page() {
           <div className="sample-row"><span>用现有资料试一试</span><button disabled={busy || reviewDirty} onClick={() => sample('1')}>计算题样例</button><button disabled={busy || reviewDirty} onClick={() => sample('4')}>几何题样例</button></div>
           <div className="image-list">{selectedImages.map(image => <article className="image-card" key={image.id}><button className="preview" onClick={() => setZoom(image)} aria-label={`放大 ${image.name}`}><img src={imageUrl(image.id)} alt={`题目原图 ${image.name}`} /></button><div className="image-caption"><span title={image.name}>{image.name}{image.sourceImageId?' · 批量切题':''}</span>{image.sourceImageId&&<button className="text-button" onClick={()=>{const source=images.find(item=>item.id===image.sourceImageId);if(source)setZoom(source);}}>查看整页原图</button>}<button className="delete-button" disabled={busy || running} onClick={() => remove(image)}>{jobs.some(j => j.imageIds.includes(image.id)) ? '移出本题' : '删除'}</button></div></article>)}</div>
           <label className="field">补充说明 <span>可选</span><textarea value={note} onChange={e => setNote(e.target.value)} maxLength={4000} disabled={running} placeholder="例如：只分析第9题；红笔是老师订正。" rows={3} /></label>
-          <label className="field">分析通道<select value={provider} disabled={running||busy} onChange={e=>changeProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="qwen">千问 API · 直连阿里云</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
+          <label className="field">分析通道<select value={provider} disabled={running||busy} onChange={e=>changeProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="gemini">Gemini · Google AI 订阅 (Antigravity)</option><option value="qwen">千问 API · 直连阿里云</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
           {provider==='qwen'&&<QwenSettings onSaved={()=>{if(providerRef.current==='qwen')void connect('qwen');}}/>}
           {provider==='minimax'&&<MiniMaxSettings onSaved={()=>{if(providerRef.current==='minimax')void connect('minimax');}}/>}
           <div className="model-fields"><label className="field">分析模型<select value={model} onChange={e => changeModel(e.target.value)} disabled={!models.length || running}>{!models.length && <option>正在读取模型…</option>}{models.map(m => <option key={m.model} value={m.model}>{modelDisplayName(m)}</option>)}</select></label><label className="field">思考深度<select value={effort} onChange={e => changeEffort(e.target.value)} disabled={!models.length || running}>{selectedModel?.supportedReasoningEfforts.map(e => <option value={e.reasoningEffort} key={e.reasoningEffort}>{providerEffortName(provider,e.reasoningEffort)}</option>)}</select></label></div>
-          <button className="primary" onClick={start} disabled={!selectedImages.length || !model || busy || running || !connectionReady || reviewDirty}>{running ? job?.message : job?.result ? '用当前设置重新分析' : '开始分析'}<span>→</span></button><p className="privacy">原图和错题库保存在本机。本次分析发送到{provider==='magpie'?'所选 Magpie 模型':provider==='minimax'?'MiniMax':provider==='qwen'?'阿里云千问 API':'所选 Codex 模型'}；发送当前图片、说明和启用的错因标签规则。</p>
+          <button className="primary" onClick={start} disabled={!selectedImages.length || !model || busy || running || !connectionReady || reviewDirty}>{running ? job?.message : job?.result ? '用当前设置重新分析' : '开始分析'}<span>→</span></button><p className="privacy">原图和错题库保存在本机。本次分析发送到{provider==='gemini'?'所选 Gemini (Antigravity) 模型':provider==='magpie'?'所选 Magpie 模型':provider==='minimax'?'MiniMax':provider==='qwen'?'阿里云千问 API':'所选 Codex 模型'}；发送当前图片、说明和启用的错因标签规则。</p>
           {message && <p role="status" className="success">{message}</p>}{error && <p role="alert" className="alert">{error}</p>}
         </section>
         <section className="panel analysis-panel" aria-label="分析结果"><div className="panel-heading"><h2>分析结果</h2><span>与原图对照</span></div>
@@ -468,8 +518,8 @@ export default function Page() {
           </details>
         </div>
         <p className="filter-summary">当前匹配 <strong>{filteredRecords.length}</strong> 题 / 共 {records.length} 题</p>
-        <div className="paper-controls"><label><input type="checkbox" checked={filteredRecords.length > 0 && paperRecords.length === filteredRecords.length} disabled={!filteredRecords.length} onChange={e => setPaperIds(e.target.checked ? filteredRecords.map(r => r.jobId) : [])} />全选筛选结果</label><span>已选 {paperRecords.length} 题</span><button className="button-primary" type="submit" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button><button className="button-soft" type="submit" formAction="/api/export?mode=analysis" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题目和解析</button><button className="button-outline" type="button" aria-busy={Boolean(figureBatch?.running)} disabled={!paperRecords.length || busy || figureBatch?.running} onClick={() => void startFigureBatch()}>{figureBatch?.running ? `配图补齐中 ${figureBatch.done}/${figureBatch.total}` : '补齐所选配图'}</button><label className="figure-channel">配图通道<select disabled={busy || figureBatch?.running} value={figureProvider} onChange={e => setFigureProvider(e.target.value)}><option value="">跟随原题通道</option><option value="codex">Codex</option><option value="qwen">千问</option><option value="minimax">MiniMax</option><option value="magpie">Magpie</option></select></label></div>
-        <p>导出题干、已保存配图和作答空白。几何图优先从原图裁取，无法分离时可重绘并核对后采用。</p>
+        <div className="paper-controls"><label><input type="checkbox" checked={filteredRecords.length > 0 && paperRecords.length === filteredRecords.length} disabled={!filteredRecords.length} onChange={e => setPaperIds(e.target.checked ? filteredRecords.map(r => r.jobId) : [])} />全选筛选结果</label><span>已选 {paperRecords.length} 题</span><button className="button-primary" type="submit" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题干 PDF</button><button className="button-soft" type="submit" formAction="/api/export?mode=analysis" disabled={!paperRecords.length || busy || incompletePaper || Object.values(figureBusy).some(Boolean)}>导出所选题目和解析</button><button className="button-outline" type="button" aria-busy={Boolean(figureBatch?.running)} disabled={!paperRecords.length || busy || figureBatch?.running} onClick={() => void startFigureBatch()}>{figureBatch?.running ? `配图补齐中 ${figureBatch.done}/${figureBatch.total}` : '补齐所选配图'}</button><label className="figure-channel">配图通道<select disabled={busy || figureBatch?.running} value={activeFigureProvider} onChange={e => setFigureProvider(e.target.value as Provider)}><option value="codex">Codex</option><option value="gemini">Gemini · Google AI Pro (Antigravity)</option><option value="qwen">千问</option><option value="minimax">MiniMax</option><option value="magpie">Magpie</option></select></label>{activeFigureProvider === 'gemini' && <label className="figure-channel">Google AI Pro 模型<select disabled={busy || figureBatch?.running || geminiFigureLoading || !geminiFigureModels.length} value={activeFigureModel} onChange={e => { const next = selectModelSettings(geminiFigureModels, { model: e.target.value, effort: activeFigureEffort }); setFigureModel(next.model); setFigureEffort(next.effort); rememberChoice('gemini', next); }}>{!geminiFigureModels.length && <option value="">{geminiFigureLoading ? '正在读取模型…' : '默认 (Gemini 4 Neon)'}</option>}{geminiFigureModels.map(m => <option key={m.model} value={m.model}>{modelDisplayName(m)}</option>)}</select></label>}</div>
+        <p>导出题干、已保存配图和作答空白。勾选题目后不会自动调用模型，选好配图通道后点击“补齐所选配图”再开始批量生成。</p>
         {figureBatch && <p className="paper-figure-progress" role="status">{figureBatch.running ? `配图补齐中：完成 ${figureBatch.done}/${figureBatch.total}，失败 ${figureBatch.failed}${figureBatch.current ? `，正在处理：${figureBatch.current}` : ''}。可关闭页面，服务端会继续处理。` : figureBatch.total ? `配图补齐结束：成功 ${figureBatch.done} 题，失败 ${figureBatch.failed} 题。${figureBatch.errors.length ? `失败原因：${figureBatch.errors.join('；')}` : ''}` : '所选题目需要补齐的配图都已就绪。'}</p>}
         {incompletePaper && <p className="alert" role="alert">所选题目存在已知的小问遗漏，请在下方补全题干后导出。</p>}
         {paperRecords.map(r => <input key={r.jobId} type="hidden" name="job" value={r.jobId} />)}
@@ -479,7 +529,7 @@ export default function Page() {
         <div className="paper-choice"><label><input type="checkbox" checked={chosen} aria-label={`选择题干：${j?.result?.analysis.title || '错题'}`} onChange={e => setPaperIds(ids => e.target.checked ? [...ids,r.jobId] : ids.filter(id => id !== r.jobId))} />导出题干</label><label className="difficulty-choice">难度<select aria-label={`修改难度：${j?.result?.analysis.title || '错题'}`} disabled={busy} value={r.difficulty || 'medium'} onChange={e=>void changeDifficulty(r,e.target.value as Difficulty)}>{difficultyLevels.map(level=><option value={level.id} key={level.id}>{level.name}</option>)}</select></label><select aria-label={`题目版式：${j?.result?.analysis.title || '错题'}`} form="paper-export" name={`layout-${r.jobId}`} disabled={!chosen} value={paperLayouts[r.jobId] || 'long'} onChange={e => setPaperLayouts(values => ({...values,[r.jobId]:e.target.value}))}><option value="blank">填空题 · 每页 3 题</option><option value="long">简答 / 材料题 · 每页 1 题</option></select></div>
         <button className="library-card" onClick={() => openRecord(r)}>{first && <img src={imageUrl(first)} alt="错题原图缩略图" />}<div><span className="category-pill">{categoryName(r.primaryCategory)}</span><h2>{j?.result?.analysis.title || '错题'}</h2><p>{r.labels.length ? r.labels.map(x => x.name).join(' · ') : '未标记错因'}</p><small>{new Date(r.updatedAt).toLocaleDateString('zh-CN')} · 查看原图与分析 →</small></div></button>
         {chosen && <div className="paper-review"><label className="paper-editor">核对题干<textarea form="paper-export" name={`question-${r.jobId}`} required maxLength={20000} rows={5} value={paperTexts[r.jobId] ?? j?.result?.analysis.recognizedQuestion ?? ''} onChange={e => {setPaperTexts(values => ({...values,[r.jobId]:e.target.value}));setPaperTextVersions(values=>({...values,[r.jobId]:values[r.jobId] ?? j?.review?.version ?? 0}));}} /><small>保留填空横线及全部小问；未点击保存的修改只用于本次导出。</small></label>{j?.result && <><QuestionCompletenessNotice analysis={{...j.result.analysis,recognizedQuestion:paperTexts[r.jobId] ?? j.result.analysis.recognizedQuestion}} expectedCount={j.review?.expectedCount} manuallyVerified={!!j.review?.manuallyVerified && (paperTexts[r.jobId] ?? j.result.analysis.recognizedQuestion).trim() === j.result.analysis.recognizedQuestion.trim()} /><button disabled={busy || !((paperTexts[r.jobId] ?? j.result.analysis.recognizedQuestion).trim())} onClick={() => savePaperQuestion(j)}>保存题干到题库</button></>}</div>}
-        {chosen && j && <FigureEditor job={j} question={paperTexts[j.id] ?? j.result?.analysis.recognizedQuestion ?? ''} batchStatus={figureBatch?.items.find(item=>item.jobId===j.id)?.status} onBusyChange={value=>setFigureBusy(v=>({...v,[j.id]:value}))}/>}
+        {chosen && j && <FigureEditor job={j} question={paperTexts[j.id] ?? j.result?.analysis.recognizedQuestion ?? ''} provider={activeFigureProvider} model={activeFigureModel || undefined} effort={activeFigureEffort || undefined} batchStatus={figureBatch?.items.find(item=>item.jobId===j.id)?.status} onBusyChange={value=>setFigureBusy(v=>({...v,[j.id]:value}))}/>}
         <div className="library-actions"><a href={`/api/export?job=${encodeURIComponent(r.jobId)}`} target="_blank" rel="noopener noreferrer">导出 PDF</a><button disabled={busy} className="delete-button" onClick={() => deleteRecord(r)}>删除</button></div></article>; })}</div>}
     </section>}
     {tab === 'stats' && <section className="page-section"><div className="page-title"><div><p className="eyebrow">只统计已确认错题</p><h1>错题统计</h1><p>主知识分类每题计一次；多项错因分别计数。</p></div><b>{stats.total}</b></div><div className="stats-grid"><article className="panel stat-card"><div className="panel-heading"><h2>知识分类</h2><span>按主分类</span></div><Bars rows={stats.knowledge} total={stats.total} /></article><article className="panel stat-card"><div className="panel-heading"><h2>错误原因</h2><span>多标签独立计数</span></div><Bars rows={stats.errors} total={stats.total} /></article></div></section>}

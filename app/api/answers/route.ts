@@ -12,9 +12,9 @@ function overview() {
   return {documents:store.listDocuments(), problems:store.listProblems(), queue:queue.status()};
 }
 async function checkedRecognitionSettings(provider:unknown, model:unknown, effort:unknown) {
-  if (typeof provider !== 'string' || !['codex','qwen','minimax','magpie'].includes(provider) || typeof model !== 'string' || !model.trim() || model.length > 200 || typeof effort !== 'string' || !effort.trim() || effort.length > 30) throw new Error('识别参数无效');
+  if (typeof provider !== 'string' || !['codex','gemini','qwen','minimax','magpie'].includes(provider) || typeof model !== 'string' || !model.trim() || model.length > 200 || typeof effort !== 'string' || !effort.trim() || effort.length > 30) throw new Error('识别参数无效');
   const config = await connection(provider);
-  if (!config.authenticated) throw new Error(provider === 'magpie' ? '请先启动 Magpie 网关并启用视觉模型' : provider === 'minimax' ? '请先配置并验证 MiniMax 订阅 Key' : provider === 'qwen' ? '请先配置千问 API Key' : '请先在本机 Codex 中登录');
+  if (!config.authenticated) throw new Error(provider === 'gemini' ? '请先在终端运行 agy 并登录 Google AI 订阅账号' : provider === 'magpie' ? '请先启动 Magpie 网关并启用视觉模型' : provider === 'minimax' ? '请先配置并验证 MiniMax 订阅 Key' : provider === 'qwen' ? '请先配置千问 API Key' : '请先在本机 Codex 中登录');
   if (!config.models.some(item=>item.model===model && item.supportedReasoningEfforts.some(item=>item.reasoningEffort===effort))) throw new Error('当前模型或思考深度不可用，请在模型设置中重新选择');
   return {provider,model,effort};
 }

@@ -81,6 +81,7 @@ PDF 处理采用本地 PDF.js 及 Canvas 依赖，所需字体、CMap 和渲染�
 在“录入分析”的“分析通道”中选择：
 
 - **Codex · 本机登录**：沿用本机登录，模型按实际可用列表加载。
+- **Gemini · Google AI 订阅 (Antigravity)**：通过本机 Antigravity CLI 的 ACP 模式（`agy acp --stdio`）复用 Google AI Pro / Ultra 个人订阅登录，无需另付 API Key 费用。首次使用前在 PowerShell 运行 `irm https://antigravity.google/cli/install.ps1 | iex` 安装 `agy` 并完成 Google 登录即可；每次任务在隔离临时目录运行，拒绝所有工具和文件读写 RPC，不修改用户全局配置。可用 `AGY_BINARY`、`AGY_MODEL`、`AGY_EFFORT` 环境变量覆盖默认程序、模型与思考深度。
 - **Magpie · 统一网关**：运行 `magpie` 打开本机应用，或在终端运行 `magpie serve` 启动网关；在 Magpie 中添加订阅套餐或 API Provider，并在模型设置中启用视觉模型。错题本默认连接 `http://127.0.0.1:3425/v1`，刷新连接后只显示声明支持图片输入的模型和路由组。默认首选 `minimax-cn/MiniMax-M3.1-Flash`、思考等级 `high`；没有该模型时使用列表中的第一个视觉模型。服务端可用 `MAGPIE_BASE_URL`、`MAGPIE_API_KEY`、`MAGPIE_MODEL` 和 `MAGPIE_EFFORT` 覆盖默认值，修改后需重启错题本。网关只接受本机地址，密钥不返回浏览器、不写入源码。
 - **MiniMax · 订阅套餐**：展开“MiniMax 订阅套餐配置”，选择国内官方接口及图片模型，填入“套餐详情”中的 `sk-cp` 订阅密钥并保存。支持 `MiniMax-M3` 的普通／自适应思考和 `MiniMax-M3.1-Flash-Preview` 的 low／medium／high／xhigh／max；模型实际权限仍以套餐响应为准。每个通道独立保留模型和等级，切换通道不重跑历史任务。分析、切题、自动批改、教师答案库提取及几何重绘可使用 MiniMax，与现有通道共享同时两次模型请求的限制。
 

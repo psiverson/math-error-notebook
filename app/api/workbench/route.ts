@@ -49,7 +49,7 @@ async function handlePOST(request: Request) {
       if (typeof body.model !== 'string' || typeof body.effort !== 'string' || typeof body.note !== 'string' || body.note.length > 4000) throw new Error('分析参数无效');
       const provider=body.provider||'codex';
       const { models, authenticated } = await connection(provider);
-      if (!authenticated) throw new Error(provider==='magpie'?'请先启动 Magpie 网关并启用视觉模型':provider==='minimax'?'请先配置并验证 MiniMax 订阅 Key':provider==='qwen'?'请先配置千问 API Key':'请先在本机 Codex 中登录');
+      if (!authenticated) throw new Error(provider==='gemini'?'请先在终端运行 agy 并登录 Google AI 订阅账号':provider==='magpie'?'请先启动 Magpie 网关并启用视觉模型':provider==='minimax'?'请先配置并验证 MiniMax 订阅 Key':provider==='qwen'?'请先配置千问 API Key':'请先在本机 Codex 中登录');
       const model = models.find(m => m.model === body.model);
       if (!model?.supportedReasoningEfforts.some(e => e.reasoningEffort === body.effort)) throw new Error('模型与思考深度不匹配');
       if (workbench.store.state.jobs.filter((j: Job) => ['queued','running'].includes(j.status)).length >= 5) throw new Error('已有5个任务等待完成，请稍后提交');
