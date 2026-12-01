@@ -137,9 +137,12 @@
 
 .grading-counts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:15px 0;margin:18px 0;gap:12px}
 
-.grading-counts>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 13px;border-right:1px solid var(--line)}
+.grading-counts>div,.grading-counts>button.grading-count-jump{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 13px;border:0;border-right:1px solid var(--line);border-radius:0;background:transparent;color:inherit;text-align:left;font:inherit}
+.grading-counts>button.grading-count-jump:not(:disabled){cursor:pointer;transition:background .15s ease}
+.grading-counts>button.grading-count-jump:not(:disabled):hover,.grading-counts>button.grading-count-jump.active{background:var(--accent-wash,rgba(37,99,235,.07));border-radius:6px}
+.grading-counts>button.grading-count-jump:disabled{opacity:1;cursor:default}
 
-.grading-counts>div:last-child{border:0}
+.grading-counts>div:last-child,.grading-counts>button.grading-count-jump:last-child{border-right:0}
 .grading-counts span{font-size:12px}
 .grading-counts strong{font-size:25px;font-weight:600;font-variant-numeric:tabular-nums}
 
@@ -243,8 +246,10 @@
 .grading-checkin-row article{padding:12px 0;border-bottom:1px solid var(--line,#ddd)}
 .grading-checkin-row .math-text{margin:8px 0}
 .grading-checkins .grading-counts{grid-template-columns:repeat(5,minmax(0,1fr))}
-.grading-checkins .grading-counts>div{flex-direction:column;align-items:flex-start;justify-content:flex-start}
+.grading-checkins .grading-counts>div,.grading-checkins .grading-counts>button.grading-count-jump{flex-direction:column;align-items:flex-start;justify-content:flex-start;padding:6px 13px}
 .grading-checkins .grading-counts strong{font-size:22px;white-space:nowrap}
+.grading-jump-highlight{animation:grading-jump-flash 2.2s ease}
+@keyframes grading-jump-flash{0%,30%{background:var(--warning-wash,rgba(245,158,11,.18))}100%{background:transparent}}
 .grading-table-filters{display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin:16px 0}
 .grading-table-filters label{display:flex;flex-direction:column;gap:6px}
 .grading-table-filters select{padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:inherit}

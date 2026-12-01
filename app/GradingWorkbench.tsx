@@ -30,13 +30,14 @@ function MathText({ text }: { text: string }) {
 }
 const referenceLabel = (question: GradingQuestion) => question.referenceSource === 'model' ? 'AI参考答案' : question.referenceSource === 'library' ? '库内参考答案' : '老师的答案';
 function isUnanswered(question: GradingQuestion) { return question.status === 'unanswered' || question.status !== 'not_required' && question.submissionStatus === 'unanswered'; }
-function QuestionResult({ question, onLocate }: { question: GradingQuestion; onLocate: () => void }) {
-  if (question.status === 'not_required') return <article className="grading-question not-required"><header><h3>{question.questionLabel}</h3><span className="grading-status">无需答题</span></header></article>;
-  if (isUnanswered(question)) return <article className="grading-question unanswered">
+function QuestionResult({ question, highlighted, onLocate }: { question: GradingQuestion; highlighted?: boolean; onLocate: () => void }) {
+  const cls = (base: string) => `${base}${highlighted ? ' grading-jump-highlight' : ''}`;
+  if (question.status === 'not_required') return <article data-question-label={question.questionLabel} className={cls('grading-question not-required')}><header><h3>{question.questionLabel}</h3><span className="grading-status">无需答题</span></header></article>;
+  if (isUnanswered(question)) return <article data-question-label={question.questionLabel} className={cls('grading-question unanswered')}>
     <header><h3>{question.questionLabel}</h3><span className="grading-status unanswered">未作答</span></header>
     <p className="muted">未作答，已跳过答案和过程比对。</p>
   </article>;
-  return <article className={`grading-question ${question.status}`}>
+  return <article data-question-label={question.questionLabel} className={cls(`grading-question ${question.status}`)}>
     <header><h3>{question.questionLabel}</h3><span className={`grading-status ${question.status}`}>{question.statusLabel}</span>{!!question.studentRegions.length && <button onClick={onLocate}>定位作答</button>}</header>
     {question.questionStem && <MathText text={question.questionStem} />}
     <div className="grading-answer-pair"><div><small>孩子的答案</small><MathText text={question.studentAnswer || '未辨认到最终答案'} /></div><div><small>{referenceLabel(question)}</small><MathText text={question.teacherAnswer || '未辨认到最终答案'} /></div></div>
@@ -67,9 +68,13 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   const [durationDrafts, setDurationDrafts] = useState<Record<string, string>>({});
   const [mode, setMode] = useState<'homework' | 'exam'>('homework');
   const [examStudentIds, setExamStudentIds] = useState<string[]>([]), [examTeacherIds, setExamTeacherIds] = useState<string[]>([]), [examPaperIds, setExamPaperIds] = useState<string[]>([]);
+  const [examTemplate, setExamTemplate] = useState<'shanghai_math' | 'general'>('general');
   const [choiceMinutes, setChoiceMinutes] = useState(''), [writtenMinutes, setWrittenMinutes] = useState('');
   const [showMarks, setShowMarks] = useState(true), [zoom, setZoom] = useState(100), [modalImage, setModalImage] = useState<string | null>(null);
   const [focusedQuestion, setFocusedQuestion] = useState('');
+  const [highlightedRowKey, setHighlightedRowKey] = useState(''), [highlightedQuestionLabel, setHighlightedQuestionLabel] = useState('');
+  const pendingRowJump = useRef(false);
+  const examQuestionListRef = useRef<HTMLDivElement>(null), checkinTableRef = useRef<HTMLTableSectionElement>(null);
   const loaded = useRef(false), selectedRef = useRef(''), inputs = useRef<{ student: HTMLInputElement | null; teacher: HTMLInputElement | null }>({ student: null, teacher: null });
   const studentUploadMode = useRef<'new' | 'append'>('new');
   const examInputs = useRef<{ student: HTMLInputElement | null; teacher: HTMLInputElement | null; paper: HTMLInputElement | null }>({ student: null, teacher: null, paper: null });
@@ -85,6 +90,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
     setMode(item.exam ? 'exam' : 'homework');
     if (item.exam) {
       setExamStudentIds(item.exam.studentImageIds); setExamTeacherIds(item.teacherImageIds); setExamPaperIds(item.exam.paperImageIds);
+      setExamTemplate(item.exam.template === 'shanghai_math' ? 'shanghai_math' : item.exam.template === 'general' ? 'general' : 'shanghai_math');
       setChoiceMinutes(item.exam.choiceMinutes == null ? '' : String(item.exam.choiceMinutes));
       setWrittenMinutes(item.exam.writtenMinutes == null ? '' : String(item.exam.writtenMinutes));
     }
@@ -198,7 +204,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
         action: 'grade', answerSource: 'images', provider, model, effort, note,
         studentImageId: examStudentIds[0], teacherImageIds: examTeacherIds,
         checkin: { date: checkinDate, durationMinutes: (choice || 0) + (written || 0), source },
-        exam: { studentImageIds: examStudentIds, paperImageIds: examPaperIds, choiceMinutes: choice, writtenMinutes: written },
+        exam: { studentImageIds: examStudentIds, paperImageIds: examPaperIds, choiceMinutes: choice, writtenMinutes: written, template: examTemplate },
       }) });
       ++refreshVersion.current; setJobs(old => [data.job, ...old.filter(item => item.id !== data.job.id)]); openJob(data.job);
     } catch (e) { setError(e instanceof Error ? e.message : '整卷批改提交失败'); } finally { submissionRef.current = false; setBusy(false); }
@@ -280,6 +286,42 @@ export default function GradingWorkbench({ provider, model, effort, models, read
   const checkinWindow = checkinPageWindow(rows.length, checkinPage);
   const visibleRows = rows.slice(checkinWindow.start, checkinWindow.end);
   useEffect(() => { if (checkinPage !== checkinWindow.page) setCheckinPage(checkinWindow.page); }, [checkinPage, checkinWindow.page]);
+  useEffect(() => {
+    if (!pendingRowJump.current || !visibleRows.length) return;
+    pendingRowJump.current = false;
+    const firstKey = visibleRows[0].key;
+    setHighlightedRowKey(firstKey);
+    const el = checkinTableRef.current?.querySelector('tr');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const timer = setTimeout(() => setHighlightedRowKey(current => current === firstKey ? '' : current), 2200);
+    return () => clearTimeout(timer);
+  }, [outcome, checkinPage, visibleRows]);
+  function jumpToCheckinOutcome(targetOutcome: '错误' | '待核对' | '未作答') {
+    const matchedCurrent = filterCheckinRows(checkinRows(attempts), { search: historySearch, from: dateFrom, to: dateTo, outcome: targetOutcome });
+    if (!matchedCurrent.length) {
+      setHistorySearch(''); setDateFrom(''); setDateTo('');
+    }
+    pendingRowJump.current = true;
+    setOutcome(targetOutcome);
+    setCheckinPage(1);
+    if (outcome === targetOutcome && checkinPage === 1 && visibleRows.length) {
+      pendingRowJump.current = false;
+      const firstKey = visibleRows[0].key;
+      setHighlightedRowKey(firstKey);
+      checkinTableRef.current?.querySelector('tr')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => setHighlightedRowKey(current => current === firstKey ? '' : current), 2200);
+    }
+  }
+  function jumpToExamQuestion(target: 'incorrect' | 'review') {
+    if (!result) return;
+    const first = result.questions.find(q => target === 'incorrect' ? q.status.startsWith('incorrect_') : q.status === 'needs_review');
+    if (!first) return;
+    setHighlightedQuestionLabel(first.questionLabel);
+    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(first.questionLabel) : first.questionLabel.replace(/"/g, '\\"');
+    const el = examQuestionListRef.current?.querySelector(`article[data-question-label="${escaped}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setTimeout(() => setHighlightedQuestionLabel(current => current === first.questionLabel ? '' : current), 2200);
+  }
   function exportCheckins() {
     const url = URL.createObjectURL(new Blob([checkinRowsCsv(rows)], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a'); link.href = url; link.download = `答题情况统计-${localDate()}.csv`; link.click();
@@ -409,10 +451,14 @@ export default function GradingWorkbench({ provider, model, effort, models, read
         {examGroup('原试卷', '试卷 PDF 或照片，提供题干和配图；缺少时解答题易误判。', 'paper', examPaperIds)}
       </div>
       <fieldset className="grading-checkin-inputs" disabled={locked || !loaded.current}><legend>本次整卷</legend>
+        <label>试卷类型<select value={examTemplate} onChange={event => { clearResult(); setExamTemplate(event.target.value as 'shanghai_math' | 'general'); }}>
+          <option value="general">通用整卷（物理 / 化学 / 数学等 · 自动识别题型）</option>
+          <option value="shanghai_math">上海初中数学（25题标准卷）</option>
+        </select></label>
         <label>打卡日期<input type="date" value={checkinDate} onChange={event => { clearResult(); setCheckinDate(event.target.value); }} /></label>
-        <label>选填用时（1—17题，分钟）<input type="number" min="0" max="1440" step="1" value={choiceMinutes} onChange={event => { clearResult(); setChoiceMinutes(event.target.value); }} /></label>
-        <label>解答用时（19—24题，分钟）<input type="number" min="0" max="1440" step="1" value={writtenMinutes} onChange={event => { clearResult(); setWrittenMinutes(event.target.value); }} /></label>
-        <label>题目来源<input maxLength={200} value={source} placeholder="例如：2026年松江区初三数学一模" onChange={event => { clearResult(); setSource(event.target.value); }} /></label>
+        <label>{examTemplate === 'general' ? '基础/客观题用时（分钟）' : '选填用时（1—17题，分钟）'}<input type="number" min="0" max="1440" step="1" value={choiceMinutes} onChange={event => { clearResult(); setChoiceMinutes(event.target.value); }} /></label>
+        <label>{examTemplate === 'general' ? '综合/解答题用时（分钟）' : '解答用时（19—24题，分钟）'}<input type="number" min="0" max="1440" step="1" value={writtenMinutes} onChange={event => { clearResult(); setWrittenMinutes(event.target.value); }} /></label>
+        <label>题目来源<input maxLength={200} value={source} placeholder={examTemplate === 'general' ? '例如：2026年杨浦区初三物理一模' : '例如：2026年松江区初三数学一模'} onChange={event => { clearResult(); setSource(event.target.value); }} /></label>
       </fieldset>
       <p className="muted">两组用时可留空，批改完成后可在下方逐题填写时间。</p>
       <div className="grading-controls">
@@ -428,12 +474,12 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       {job && ['queued', 'running', 'failed', 'cancelled'].includes(job.status) && <p className={job.status === 'failed' ? 'alert' : 'notice'} role="status">{job.message}</p>}
       {result && <section className="grading-results" aria-label="整卷批改结果">
         <header><div><h2>{result.title}</h2><p>{providerDisplayName(job?.result?.provider)} · {job?.result?.model} · {providerEffortName(job?.result?.provider, job?.result?.effort || '')} · {new Date(job?.result?.analyzedAt || '').toLocaleString('zh-CN')}</p></div></header>
-        <div className="grading-counts"><div><span>小问</span><strong>{result.summary.total}</strong></div><div className="correct"><span>正确</span><strong>{result.summary.correct}</strong></div><div className="incorrect"><span>错误</span><strong>{result.summary.incorrect}</strong></div><div className="different"><span>方法不同</span><strong>{result.summary.differentMethod}</strong></div><div className="review"><span>待核对</span><strong>{result.summary.needsReview}</strong></div><div className="unanswered"><span>未作答</span><strong>{result.summary.unanswered ?? result.questions.filter(isUnanswered).length}</strong></div></div>
-        <div className="grading-question-list">{result.questions.map(question => <QuestionResult key={question.questionLabel} question={question} onLocate={() => locate(question)} />)}</div>
+        <div className="grading-counts"><div><span>小问</span><strong>{result.summary.total}</strong></div><div className="correct"><span>正确</span><strong>{result.summary.correct}</strong></div><button type="button" className="grading-count-jump incorrect" disabled={!result.summary.incorrect} onClick={() => jumpToExamQuestion('incorrect')} title={result.summary.incorrect ? '点击跳转到第一道错误小问' : undefined}><span>错误</span><strong>{result.summary.incorrect}</strong></button><div className="different"><span>方法不同</span><strong>{result.summary.differentMethod}</strong></div><button type="button" className="grading-count-jump review" disabled={!result.summary.needsReview} onClick={() => jumpToExamQuestion('review')} title={result.summary.needsReview ? '点击跳转到第一道待核对小问' : undefined}><span>待核对</span><strong>{result.summary.needsReview}</strong></button><div className="unanswered"><span>未作答</span><strong>{result.summary.unanswered ?? result.questions.filter(isUnanswered).length}</strong></div></div>
+        <div className="grading-question-list" ref={examQuestionListRef}>{result.questions.map(question => <QuestionResult key={question.questionLabel} question={question} highlighted={highlightedQuestionLabel === question.questionLabel} onLocate={() => locate(question)} />)}</div>
       </section>}
     </section>}
     <section className="grading-checkins" aria-label="作业打卡">
-      <div className="grading-counts"><div><span>本周打卡</span><strong>{weekly.days} / 3 天</strong></div><div><span>答题用时</span><strong>{weekly.minutes} 分钟</strong></div><div><span>正确小问</span><strong>{weekly.correct}</strong></div><div><span>错误小问</span><strong>{weekly.incorrect}</strong></div><div><span>待核对 / 未作答</span><strong>{weekly.review} / {weekly.unanswered}</strong></div></div>
+      <div className="grading-counts"><div><span>本周打卡</span><strong>{weekly.days} / 3 天</strong></div><div><span>答题用时</span><strong>{weekly.minutes} 分钟</strong></div><div><span>正确小问</span><strong>{weekly.correct}</strong></div><button type="button" className={`grading-count-jump${outcome === '错误' ? ' active' : ''}`} disabled={!weekly.incorrect} onClick={() => jumpToCheckinOutcome('错误')} title={weekly.incorrect ? '点击跳转到第一道错误题目' : undefined}><span>错误小问</span><strong>{weekly.incorrect}</strong></button><button type="button" className={`grading-count-jump${outcome === '待核对' ? ' active' : ''}`} disabled={!weekly.review && !weekly.unanswered} onClick={() => jumpToCheckinOutcome(weekly.review ? '待核对' : '未作答')} title={weekly.review ? '点击跳转到第一道待核对题目' : weekly.unanswered ? '点击跳转到第一道未作答题目' : undefined}><span>待核对 / 未作答</span><strong>{weekly.review} / {weekly.unanswered}</strong></button></div>
       <p className="muted">按周一至周日统计批改完成的打卡；同日多次计一天，同一图片同日重批取最新完成结果。</p>
       <label className="grading-note">搜索记录<input type="search" value={historySearch} onChange={event => { setHistorySearch(event.target.value); setCheckinPage(1); }} placeholder="搜索错因、题干关键词、来源或日期" /></label>
       <div className="grading-table-filters">
@@ -449,7 +495,7 @@ export default function GradingWorkbench({ provider, model, effort, models, read
         <table className="grading-checkin-table">
           <caption>答题情况统计 · {rows.length} 行 · {totalMinutes(rows)} 分钟</caption>
           <thead><tr><th scope="col">打卡日期</th><th scope="col">题号</th><th scope="col">答题时长（分钟）</th><th scope={questionColumns > 1 ? 'colgroup' : 'col'} colSpan={questionColumns}>答题情况</th></tr></thead>
-          <tbody>{visibleRows.map((row: any) => <tr key={row.key}>
+          <tbody ref={checkinTableRef}>{visibleRows.map((row: any) => <tr key={row.key} data-row-key={row.key} className={highlightedRowKey === row.key ? 'grading-jump-highlight' : undefined}>
             <td className="grading-table-date">{checkinDateLabel(row.date)}</td>
             <td><button className="grading-source-link" disabled={locked} onClick={() => openJob(row.job)} title="查看完整批改">{row.title || row.source}</button></td>
             <td className="grading-table-duration">{row.number

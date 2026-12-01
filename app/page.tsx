@@ -12,6 +12,11 @@ import HandoffControls from './HandoffControls';
 import KnowledgeCategorySettings, { type CategoryMutation } from './KnowledgeCategorySettings';
 import AnalysisEditor, { QuestionCompletenessNotice } from './AnalysisEditor';
 import SolutionFigures from './SolutionFigures';
+import SummitSidebar from './components/SummitSidebar';
+import SummitTopbar from './components/SummitTopbar';
+import SummitHeroBanner from './components/SummitHeroBanner';
+import SummitEmptyState from './components/SummitEmptyState';
+import { useSummitAltitude } from './hooks/useSummitAltitude';
 import { inspectQuestionCompleteness } from '../lib/question-completeness.mjs';
 import { knowledgeTags, matchesKnowledge } from '../lib/knowledge-tags.mjs';
 import { createKeywordMatcher } from '../lib/keyword-search.mjs';
@@ -163,6 +168,7 @@ export default function Page() {
   const incompleteQuestion = !!job?.result && inspectQuestionCompleteness(job.result.analysis, job.review || {}).blocking;
   const historyWindow = historyPageWindow(jobs.length, historyPage);
   const historyJobs = jobs.slice(historyWindow.start, historyWindow.end);
+  const altitude = useSummitAltitude(records.length);
   useEffect(() => { if (historyPage !== historyWindow.page) setHistoryPage(historyWindow.page); }, [historyPage, historyWindow.page]);
 
   function leaveReview() {
@@ -426,10 +432,10 @@ export default function Page() {
   async function toggleLabel(label:ErrorLabel) { setBusy(true); try { const data = await send({action:'update-label',id:label.id,enabled:!label.enabled}); applyOverview(data); } catch(e) { setError(e instanceof Error ? e.message : '修改失败'); } finally { setBusy(false); } }
   async function mergeLabels() { if (!mergeSource || !mergeTarget) return; setBusy(true); try { const data = await send({action:'merge-label',sourceId:mergeSource,targetId:mergeTarget}); applyOverview(data); setMergeSource(''); setMergeTarget(''); setMessage('标签已合并，历史错题已自动改用目标标签。'); } catch(e) { setError(e instanceof Error ? e.message : '合并失败'); } finally { setBusy(false); } }
 
-  return <div className="app-shell">
+  return <div className="app-shell summit-shell">
     <a className="skip-link" href="#workspace-content">跳转到工作区</a>
-    <header className="topbar"><div className="brand"><span className="brand-icon" aria-hidden="true">∑</span><div><strong>数学错题本</strong><span>初中数学 · 本地工作台</span></div></div><div className="connection"><i className={connectionReady ? 'online' : ''} />{connection}<button className="text-button" disabled={running} onClick={()=>void connect(providerRef.current,true)}>刷新连接</button></div></header>
-    <nav className="tabs" aria-label="主要页面">{([['analyze','录入分析'],['batch','批量导入'],['grading','自动改作业'],['answers','老师答案库'],['library','错题库'],['stats','统计'],['labels','分类与标签']] as [Tab,string][]).map(([id,name]) => <button className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} key={id} onClick={() => changeTab(id)}>{name}{id === 'library' && records.length ? <small>{records.length}</small> : null}</button>)}</nav>
+    <SummitSidebar activeTab={tab} recordsCount={records.length} altitude={altitude} onSelectTab={changeTab} />
+    <SummitTopbar activeTab={tab} connectionText={connection} connectionReady={connectionReady} busy={running} onRefreshConnection={() => void connect(providerRef.current, true)} />
     <main id="workspace-content" className="app-content" tabIndex={-1}>
     <HandoffControls blocked={reviewDirty || batchDirty || answerDirty || busy} />
     {tab !== 'grading' && <QueueStatus queue={queue}/>}
@@ -437,9 +443,9 @@ export default function Page() {
     {tab === 'answers' && <AnswerLibrary provider={provider} model={model} effort={effort} ready={connectionReady} onConfigure={()=>changeTab('analyze')} onDirtyChange={setAnswerDirty} />}
     {tab === 'batch'&&<BatchImporter provider={provider} model={model} effort={effort} ready={connectionReady} onDirtyChange={setBatchDirty} onConfigure={()=>{setTab('analyze');window.scrollTo({top:100,behavior:'smooth'});}} onRefresh={refresh}/>}
     {tab === 'analyze' && <>
-      <div className="intro"><div><p className="eyebrow">初中数学 / 整道大题</p><h1>录入与分析</h1><p>模型先分析，你核对分类和标签后再收录。</p></div><span className="version">本地错题库</span></div>
+      <SummitHeroBanner recordsCount={records.length} jobsCount={jobs.length} altitude={altitude} />
       <div className="workspace">
-        <section className="panel input-panel" aria-label="题目图片"><div className="panel-heading"><h2>题目图片</h2><span>{selectedImages.length} / 5 张</span></div><p className="muted">同一道大题可添加多张图，保留题干、图形和作答。</p>
+        <section className="panel input-panel" aria-label="题目图片"><div className="panel-heading"><h2><span className="step-badge">STEP 01</span>题目图片</h2><span>{selectedImages.length} / 5 张</span></div><p className="muted">同一道大题可添加多张图，保留题干、图形和作答。</p>
           <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="选择题目图片" className="file-input" disabled={busy || reviewDirty} onChange={e => { void add(Array.from(e.target.files || []), uploadMode.current); e.target.value=''; }} />
           <button className="upload-zone" disabled={busy || reviewDirty} onClick={() => { uploadMode.current = 'new'; fileInput.current?.click(); }}><span className="upload-plus">＋</span><strong>{busy ? '正在处理…' : selectedImages.length ? '上传新的一道题' : '选择图片上传'}</strong><span>{selectedImages.length ? '选择后会开始新题，不会混入当前题' : 'JPG、PNG、WebP · 每张不超过20MB'}</span></button>
           {!!selectedImages.length && <div className="group-actions"><span>这 {selectedImages.length} 张图属于同一道大题</span><button disabled={busy || running || selectedImages.length >= 5} onClick={() => { uploadMode.current = 'append'; fileInput.current?.click(); }}>＋ 为当前大题追加图片</button></div>}
@@ -464,7 +470,7 @@ export default function Page() {
               <fieldset><legend>关联知识分类 <small>可选，不进入知识统计</small></legend><p className="category-selection-help">{primaryCategory ? `“${categoryName(primaryCategory)}”已选为主分类，关联列表不会重复显示它。` : '关联列表会排除已选主分类，同一分类无需重复勾选。'}</p><div className="check-grid">{categories.filter(c => c.id !== primaryCategory).map(c => <label key={c.id} title={c.definition}><input type="checkbox" checked={relatedCategories.includes(c.id)} onChange={() => setRelatedCategories(prev => prev.includes(c.id) ? prev.filter(x => x !== c.id) : [...prev,c.id])} />{c.name}</label>)}</div></fieldset>
               <fieldset><legend>错因标签 <small>可多选，每项独立统计</small></legend><div className="check-grid">{labels.filter(l => l.enabled).map(l => <label key={l.id}><input type="checkbox" checked={selectedLabels.includes(l.id)} onChange={() => setSelectedLabels(prev => prev.includes(l.id) ? prev.filter(x => x !== l.id) : [...prev,l.id])} />{l.name}</label>)}</div></fieldset>
               <div className="confirm-actions"><button className="primary confirm-button" disabled={!primaryCategory || busy || reviewDirty || incompleteQuestion} onClick={confirm}>{record ? '保存修正' : '确认并收录错题'}</button>{record && <button className="remove-record" disabled={busy} onClick={unconfirm}>移出错题库</button>}</div>
-            </section></> : running ? <div className="empty"><div className="spinner" /><h3>{job?.message}</h3><p>正在检查题干、原始作答和订正痕迹。</p></div> : job?.status === 'failed' ? <div className="empty"><h3>这次分析没有完成</h3><p>{job.message}</p><button onClick={start}>重试分析</button></div> : <div className="empty"><div className="empty-symbol">∠</div><h3>从一道真实错题开始</h3><p>分析完成后，核对主分类和错因标签再收录。</p><div className="steps"><span>01 上传原图</span><span>02 模型分析</span><span>03 人工确认</span></div></div>}
+            </section></> : running ? <div className="empty"><div className="spinner" /><h3>{job?.message}</h3><p>正在检查题干、原始作答和订正痕迹。</p></div> : job?.status === 'failed' ? <div className="empty"><h3>这次分析没有完成</h3><p>{job.message}</p><button onClick={start}>重试分析</button></div> : <SummitEmptyState />}
         </section>
       </div>
       <section className="history" aria-label="全部分析记录">

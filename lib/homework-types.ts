@@ -23,7 +23,7 @@ export type HomeworkResult = { provider: string; model: string; effort: string; 
 } };
 export type HomeworkJob = { id: string; studentImageId: string; studentImageIds: string[]; teacherImageIds: string[]; provider: string; model: string; effort: string; note: string; status: string; message: string; createdAt: string; result: HomeworkResult | null;
   checkin?: { date: string; durationMinutes: number; source: string } | null;
-  exam?: { studentImageIds: string[]; paperImageIds: string[]; choiceMinutes: number | null; writtenMinutes: number | null; questionMinutes?: Record<string, number> } | null;
+  exam?: { studentImageIds: string[]; paperImageIds: string[]; choiceMinutes: number | null; writtenMinutes: number | null; template?: 'shanghai_math' | 'general'; questionMinutes?: Record<string, number> } | null;
   answerSource?: 'images' | 'model' | 'auto' | 'library'; teacherAnswers?: (AnswerProblem & { problemId?: string })[];
   referenceResolution?: HomeworkReferenceResolution; libraryDiagrams?: HomeworkLibraryDiagram[];
 };

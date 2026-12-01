@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { gradeHomework } from './grading.mjs';
-import { normalizeExam, mergeExamParts, EXAM_RANGES } from '../lib/exam-grading.mjs';
+import { normalizeExam, mergeExamParts, EXAM_RANGES, normalizeExamOutline, planExamRanges } from '../lib/exam-grading.mjs';
 import { HomeworkStore } from '../lib/homework-store.mjs';
 import { examRows, examDurationFor, totalMinutes, checkinRowsCsv, filterCheckinRows } from '../lib/homework-checkin.mjs';
 
@@ -178,4 +178,92 @@ test('整卷范围覆盖选填与解答，解答分段以免超出输出上限',
   assert.deepEqual(EXAM_RANGES, [[1, 18], [19, 20], [21, 22], [23, 23], [24, 24], [25, 25]]);
   const covered = EXAM_RANGES.filter(([from]) => from >= 19).flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, index) => from + index));
   assert.deepEqual(covered, [19, 20, 21, 22, 23, 24, 25]);
+});
+
+test('通用整卷支持物理等其他学科：自动探测题数、允许同一大题多小问混合题型并分段合并', async () => {
+  const outline = normalizeExamOutline({
+    title: '2026年杨浦区初三物理一模',
+    subject: '初中物理',
+    questions: [
+      ...Array.from({ length: 12 }, (_, i) => ({ questionNumber: i + 1, kind: 'mixed' })),
+      ...Array.from({ length: 5 }, (_, i) => ({ questionNumber: 13 + i, kind: 'subjective' })),
+    ],
+  });
+  assert.equal(outline.questions.length, 17);
+  const planned = planExamRanges(outline);
+  assert.deepEqual(planned.map(r => [r.from, r.to]), [[1, 4], [5, 8], [9, 12], [13, 14], [15, 16], [17, 17]]);
+
+  // Verify mixed subquestions under Q1 (fill + choice) and Q5 (written drawing + choice) pass general normalization.
+  const physicsPart = {
+    title: '杨浦初三物理一模',
+    pairMatches: true,
+    pairNote: '',
+    sourceQuestionLabels: ['1(1)', '1(2)a', '1(2)b', '5(1)', '5(2)'],
+    uncertainReadings: [],
+    questions: [
+      base({ questionLabel: '1(1)', questionNumber: 1, questionType: 'fill', studentAnswer: '动', teacherAnswer: '动' }),
+      base({ questionLabel: '1(2)a', questionNumber: 1, questionType: 'choice', studentAnswer: 'C', teacherAnswer: 'C' }),
+      base({ questionLabel: '1(2)b', questionNumber: 1, questionType: 'choice', studentAnswer: 'B', teacherAnswer: 'A', answerComparison: 'incorrect' }),
+      base({
+        questionLabel: '5(1)', questionNumber: 5, questionType: 'written',
+        studentAnswer: '支持力方向竖直向上，未标F=750N', teacherAnswer: '作用点在重心，竖直向上，标F=750N',
+        studentMethod: '受力示意图', teacherMethod: '受力示意图',
+        answerComparison: 'incorrect', methodComparison: 'same', methodValidity: 'invalid',
+        answerReason: '漏标支持力大小F=750N', methodReason: '作图缺少力的大小标注', correction: '在箭头旁标注F=750N',
+      }),
+      base({ questionLabel: '5(2)', questionNumber: 5, questionType: 'choice', studentAnswer: 'B', teacherAnswer: 'B' }),
+    ],
+  };
+  const normalized = normalizeExam(physicsPart, 2, { template: 'general', numbers: [1, 5] });
+  assert.equal(normalized.questions.length, 5);
+  assert.equal(normalized.questions.find(q => q.questionLabel === '5(1)').answerReason, '漏标支持力大小F=750N');
+  assert.equal(normalized.questions.find(q => q.questionLabel === '1(2)b').answerReason, '');
+  // Duplicate subquestion label in general mode is rejected; missing expected number is rejected.
+  assert.throws(() => normalizeExam({ ...physicsPart, questions: [...physicsPart.questions, physicsPart.questions[0]] }, 2, { template: 'general', numbers: [1, 5] }), /重复小问/);
+  assert.throws(() => normalizeExam(physicsPart, 2, { template: 'general', numbers: [1, 2, 5] }), /遗漏第2题/);
+
+  // End-to-end gradeHomework with template='general' runs outline detection first, then grades each planned range.
+  let callIndex = 0;
+  const result = await gradeHomework({
+    studentImage: 's.png', studentImages: ['s.png'], teacherImages: ['t.png'], paperImages: ['p.png'],
+    answerSource: 'images', provider: 'gemini', model: 'gemini-4-neon', effort: 'high',
+    exam: { studentImageIds: ['s'], paperImageIds: ['p'], choiceMinutes: 25, writtenMinutes: 35, template: 'general' },
+  }, {
+    gemini: async ({ schema }) => {
+      callIndex++;
+      if (callIndex === 1) {
+        assert.ok(schema.properties.subject);
+        return {
+          data: {
+            title: '2026杨浦物理一模',
+            subject: '初中物理',
+            questions: [
+              { questionNumber: 1, kind: 'mixed' },
+              { questionNumber: 5, kind: 'mixed' },
+              { questionNumber: 17, kind: 'subjective' },
+            ],
+          },
+          model: 'gemini-4-neon-high',
+        };
+      }
+      if (callIndex === 2) return { data: physicsPart, model: 'gemini-4-neon-high' };
+      return {
+        data: {
+          title: '2026杨浦物理一模', pairMatches: true, pairNote: '',
+          sourceQuestionLabels: ['17(1)', '17(2)'], uncertainReadings: [],
+          questions: [
+            base({ questionLabel: '17(1)', questionNumber: 17, questionType: 'fill', studentAnswer: '1.5', teacherAnswer: '1.5' }),
+            base({ questionLabel: '17(2)', questionNumber: 17, questionType: 'written', studentAnswer: '串联接入电压表', teacherAnswer: '并联接在小灯泡两端',
+              studentMethod: '电路连线', teacherMethod: '电路连线', answerComparison: 'incorrect', methodComparison: 'different', methodValidity: 'invalid',
+              answerReason: '电压表串联进干路', methodReason: '电压表应与小灯泡并联', correction: '改接为与小灯泡并联' }),
+          ],
+        },
+        model: 'gemini-4-neon-high',
+      };
+    },
+  });
+  assert.equal(callIndex, 3);
+  assert.equal(result.grading.questions.length, 7);
+  assert.equal(result.grading.questions.at(-1).questionNumber, 17);
+  assert.equal(result.grading.summary.incorrect, 3);
 });
