@@ -1,7 +1,7 @@
 node_modules/
 runtime/
 .next/
-data/
+/data/
 tmp/
 资料/
 数学/

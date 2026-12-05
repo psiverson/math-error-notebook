@@ -446,21 +446,20 @@ export default function GradingWorkbench({ provider, model, effort, models, read
       <button onClick={onConfigure} disabled={locked}>模型设置</button></div></div>
     {mode === 'exam' && <section className="grading-exam">
       <div className="grading-exam-groups">
-        {examGroup('答题卡', '孩子的答题卡照片或扫描件，可多页，按页顺序上传。', 'student', examStudentIds)}
-        {examGroup('参考答案', '整卷参考答案照片或 PDF，包含选择填空答案与解答过程。', 'teacher', examTeacherIds)}
-        {examGroup('原试卷', '试卷 PDF 或照片，提供题干和配图；缺少时解答题易误判。', 'paper', examPaperIds)}
+        {examGroup('答题卡', '学生作答照片或扫描件（按页顺序）', 'student', examStudentIds)}
+        {examGroup('参考答案', '整卷答案照片或 PDF', 'teacher', examTeacherIds)}
+        {examGroup('原试卷', '试卷 PDF 或照片（可选，推荐上传）', 'paper', examPaperIds)}
       </div>
       <fieldset className="grading-checkin-inputs" disabled={locked || !loaded.current}><legend>本次整卷</legend>
         <label>试卷类型<select value={examTemplate} onChange={event => { clearResult(); setExamTemplate(event.target.value as 'shanghai_math' | 'general'); }}>
-          <option value="general">通用整卷（物理 / 化学 / 数学等 · 自动识别题型）</option>
+          <option value="general">通用整卷（物理 / 化学 / 数学等）</option>
           <option value="shanghai_math">上海初中数学（25题标准卷）</option>
         </select></label>
         <label>打卡日期<input type="date" value={checkinDate} onChange={event => { clearResult(); setCheckinDate(event.target.value); }} /></label>
-        <label>{examTemplate === 'general' ? '基础/客观题用时（分钟）' : '选填用时（1—17题，分钟）'}<input type="number" min="0" max="1440" step="1" value={choiceMinutes} onChange={event => { clearResult(); setChoiceMinutes(event.target.value); }} /></label>
-        <label>{examTemplate === 'general' ? '综合/解答题用时（分钟）' : '解答用时（19—24题，分钟）'}<input type="number" min="0" max="1440" step="1" value={writtenMinutes} onChange={event => { clearResult(); setWrittenMinutes(event.target.value); }} /></label>
-        <label>题目来源<input maxLength={200} value={source} placeholder={examTemplate === 'general' ? '例如：2026年杨浦区初三物理一模' : '例如：2026年松江区初三数学一模'} onChange={event => { clearResult(); setSource(event.target.value); }} /></label>
+        <label>{examTemplate === 'general' ? '客观题用时（分钟）' : '选填用时（分钟）'}<input type="number" min="0" max="1440" step="1" value={choiceMinutes} onChange={event => { clearResult(); setChoiceMinutes(event.target.value); }} /></label>
+        <label>{examTemplate === 'general' ? '解答题用时（分钟）' : '解答用时（分钟）'}<input type="number" min="0" max="1440" step="1" value={writtenMinutes} onChange={event => { clearResult(); setWrittenMinutes(event.target.value); }} /></label>
+        <label>题目来源<input maxLength={200} value={source} placeholder={examTemplate === 'general' ? '例如：2026杨浦初三物理一模' : '例如：2026松江初三数学一模'} onChange={event => { clearResult(); setSource(event.target.value); }} /></label>
       </fieldset>
-      <p className="muted">两组用时可留空，批改完成后可在下方逐题填写时间。</p>
       <div className="grading-controls">
         <label>批改通道<select value={provider} disabled={locked} onChange={e => onProvider(e.target.value as Provider)}><option value="codex">Codex · 本机登录</option><option value="gemini">Gemini · Google AI 订阅 (Antigravity)</option><option value="qwen">千问 API</option><option value="minimax">MiniMax · 订阅套餐</option><option value="magpie">Magpie · 统一网关</option></select></label>
         <label>模型<select value={model} disabled={locked || !models.length} onChange={e => onModel(e.target.value)}>{!models.length && <option value="">正在读取模型</option>}{models.map(item => <option key={item.model} value={item.model}>{modelDisplayName(item)}</option>)}</select></label>

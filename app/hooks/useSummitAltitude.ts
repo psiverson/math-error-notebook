@@ -20,8 +20,8 @@ export function useSummitAltitude(recordsCount: number): SummitAltitudeMetrics {
       return {
         altitudeMeters,
         nextPeakMeters: 2000,
-        progressPercent: Math.min(100, Math.round(((altitudeMeters - 1200) / 800) * 100)),
-        campLabel: '山麓大本营 · 夯实基础',
+        progressPercent: Math.min(100, Number(((altitudeMeters / 2000) * 100).toFixed(1))),
+        campLabel: '山麓大本营',
         campCode: 'CAMP-I',
       };
     }
@@ -29,8 +29,8 @@ export function useSummitAltitude(recordsCount: number): SummitAltitudeMetrics {
       return {
         altitudeMeters,
         nextPeakMeters: 3500,
-        progressPercent: Math.min(100, Math.round(((altitudeMeters - 2000) / 1500) * 100)),
-        campLabel: '云雾一号营 · 稳步攀升',
+        progressPercent: Math.min(100, Number(((altitudeMeters / 3500) * 100).toFixed(1))),
+        campLabel: '云雾一号营',
         campCode: 'CAMP-II',
       };
     }
@@ -38,16 +38,17 @@ export function useSummitAltitude(recordsCount: number): SummitAltitudeMetrics {
       return {
         altitudeMeters,
         nextPeakMeters: 5000,
-        progressPercent: Math.min(100, Math.round(((altitudeMeters - 3500) / 1500) * 100)),
-        campLabel: '雪线二号营 · 突破压轴',
+        progressPercent: Math.min(100, Number(((altitudeMeters / 5000) * 100).toFixed(1))),
+        campLabel: '雪线二号营',
         campCode: 'CAMP-III',
       };
     }
+    const nextPeakMeters = Math.ceil((altitudeMeters + 500) / 1000) * 1000;
     return {
       altitudeMeters,
-      nextPeakMeters: Math.ceil((altitudeMeters + 500) / 1000) * 1000,
-      progressPercent: 100,
-      campLabel: '主峰冲顶 · 勇攀巅峰',
+      nextPeakMeters,
+      progressPercent: Math.min(100, Number(((altitudeMeters / nextPeakMeters) * 100).toFixed(1))),
+      campLabel: '主峰冲顶',
       campCode: 'SUMMIT',
     };
   }, [recordsCount]);
